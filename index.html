@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Футбольный Турнир Онлайн PRO</title>
+
+    <!-- ================= Firebase Auth (модуль) ================= -->
     <script type="module">
       import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
       import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-auth.js";
@@ -17,31 +22,27 @@
 
       const app = initializeApp(firebaseConfig);
       const auth = getAuth(app);
-
       window.firebaseAuth = auth;
 
-      // Промис, который резолвится, когда пользователь вошёл (игрок или судья).
-      // Нужен, чтобы authFetch не падал при первом запросе до завершения входа.
+      // Промис, который резолвится, когда пользователь вошёл.
+      // Нужен, чтобы authFetch не падал до завершения первого входа.
       window.authReady = new Promise((resolve) => {
         onAuthStateChanged(auth, (user) => {
           if (user) resolve(user);
         });
       });
 
-      // 1. При загрузке страницы автоматически входим как "игрок"
+      // Автовход как «игрок» (только чтение)
       signInWithEmailAndPassword(auth, 'player@football.local', 'player123')
         .then(() => console.log('Вход как игрок выполнен'))
         .catch(err => console.error('Ошибка входа игрока:', err));
 
-      // 2. Функция для входа судьи (вызывать после ввода пароля "777")
+      // Переключение на «судью» (чтение + запись)
       window.loginAsJudge = function() {
         return signInWithEmailAndPassword(auth, 'judge@football.local', 'judge123');
       };
     </script>
 
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Футбольный Турнир Онлайн PRO</title>
     <style>
         :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; }
         body { font-family: -apple-system, sans-serif; margin: 10px; background: #f0f2f5; padding-bottom: 95px; }
@@ -393,9 +394,12 @@
 
     const audioObj = new (window.AudioContext || window.webkitAudioContext)();
 
-    // ---------------- AUTH ----------------
-    // Единая обёртка над fetch к Realtime Database: дожидается входа и добавляет access_token.
-    async function authFetch(url, options = {}) {
+    // ================= AUTH FETCH =================
+    // Единая обёртка над fetch к Realtime Database:
+    //  - дожидается входа,
+    //  - добавляет ID-токен (параметр auth=),
+    //  - forceRefresh=true принудительно обновляет токен перед записью.
+    async function authFetch(url, options = {}, forceRefresh = false) {
         const auth = window.firebaseAuth;
         if (!auth) throw new Error('Firebase Auth не инициализирован');
 
@@ -404,17 +408,16 @@
         }
         if (!auth.currentUser) throw new Error('Нет активного пользователя');
 
-        const token = await auth.currentUser.getIdToken();
+        const token = await auth.currentUser.getIdToken(forceRefresh);
         const separator = url.includes('?') ? '&' : '?';
-        return fetch(`${url}${separator}access_token=${token}`, options);
+        return fetch(`${url}${separator}auth=${token}`, options);
     }
 
-    // Логирует ошибку записи, но не ломает UI
     async function checkWriteResponse(r, label) {
         if (!r || r.ok) return true;
         let body = '';
         try { body = await r.text(); } catch (e) {}
-        console.warn('[' + label + '] запись отклонена: ', r.status, body);
+        console.warn('[' + label + '] запись отклонена:', r.status, body);
         return false;
     }
 
@@ -437,26 +440,25 @@
         return TEAM_COLOR_PALETTE[index % TEAM_COLOR_PALETTE.length];
     }
 
-    function activateJudgeMode() {
+    async function activateJudgeMode() {
         let pin = prompt("Введите пароль судьи:");
-        if (pin === "777") {
-            window.loginAsJudge()
-              .then(() => {
-                document.body.classList.add('is-judge');
-                alert("Режим судьи активирован!");
-                let resetBtn = document.getElementById('admin-reset-box');
-                if (resetBtn) resetBtn.style.display = 'block';
-                var viewer = document.getElementById('roster-viewer-card');
-                if (viewer) viewer.style.display = 'none';
-                loadGlobalPlayersData();
-                buildSelects(true);
-                refresh();
-                renderRosterViewer();
-            })
-            .catch(err => {
-                alert("Не удалось войти как судья: " + err.message);
-            });
-        } else { alert("Неверный пароль!"); }
+        if (pin !== "777") { alert("Неверный пароль!"); return; }
+
+        try {
+            if (window.loginAsJudge) await window.loginAsJudge();
+            document.body.classList.add('is-judge');
+            alert("Режим судьи активирован!");
+            let resetBtn = document.getElementById('admin-reset-box');
+            if (resetBtn) resetBtn.style.display = 'block';
+            var viewer = document.getElementById('roster-viewer-card');
+            if (viewer) viewer.style.display = 'none';
+            loadGlobalPlayersData();
+            buildSelects(true);
+            refresh();
+            renderRosterViewer();
+        } catch (err) {
+            alert("Не удалось войти как судья: " + err.message);
+        }
     }
 
     // ---------------- LIVE-ТАБЛО ----------------
@@ -540,7 +542,7 @@
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(liveState)
-            });
+            }, true);
             await checkWriteResponse(r, 'pushLiveStateToCloud');
         } catch (e) { console.warn('pushLiveStateToCloud error:', e); }
     }
@@ -555,7 +557,7 @@
                     active: false, t1: "", t2: "", s1: 0, s2: 0,
                     scorers1: [], scorers2: [], timeCurrent: timeMax, timerRunning: false
                 })
-            });
+            }, true);
             await checkWriteResponse(r, 'clearLiveStateInCloud');
         } catch (e) { console.warn('clearLiveStateInCloud error:', e); }
     }
@@ -1024,7 +1026,7 @@
     }
 
     // ---------------- СОХРАНЕНИЕ СОСТАВОВ ----------------
-    function saveRosters() {
+    async function saveRosters() {
         var newTeams = [];
         var newTeamPlayers = {};
 
@@ -1072,7 +1074,7 @@
         calculateTeamRatings();
         toggleRosterEditor();
         renderRosterViewer();
-        syncToCloud();
+        await syncToCloud();
         refresh();
     }
 
@@ -1110,7 +1112,7 @@
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ teams, teamPlayers, teamRatings, games: cleanGames, timeCurrent })
-            });
+            }, true);
             await checkWriteResponse(r, 'syncToCloud');
         } catch (e) { console.warn('syncToCloud error:', e); }
     }
@@ -1256,6 +1258,7 @@
         refreshLiveStateFromInputs();
     }
 
+    // ================= СОХРАНЕНИЕ МАТЧА (сценарий 4) =================
     async function saveMatchData() {
         var teamA = document.getElementById('t1').value; 
         var teamB = document.getElementById('t2').value;
@@ -1270,21 +1273,55 @@
         var scorers2List = [...currentMatchScorers2];
         for (var b = 0; b < currentMatchAutogoals2; b++) scorers2List.push(AUTOGOAL);
 
-        games.push({ 
+        var newMatch = {
             id: Date.now(), t1: teamA, s1: sA, t2: teamB, s2: sB,
             scorers1: scorers1List, scorers2: scorers2List,
             t1Rating: teamRatings[teamA] || 0, t2Rating: teamRatings[teamB] || 0
-        });
+        };
+        games.push(newMatch);
+
+        // 🔒 СНИМОК: фиксируем состояние games и timeCurrent НА МОМЕНТ нажатия.
+        // Это защищает от того, что startCloudListener (каждые 2 сек) перезапишет
+        // глобальный games до того, как уйдёт PUT с новым матчем.
+        const gamesSnapshot = [...games];
+        const timeSnapshot = timeCurrent;
+
         resetScorers();
         liveState = {
             active: false, t1: "", t2: "", s1: 0, s2: 0,
             scorers1: [], scorers2: [], timeCurrent: timeMax, timerRunning: false
         };
         renderLiveCard();
-        await clearLiveStateInCloud();
-        await syncToCloud(); 
-        refresh();
-        alert("Данные сохранены!");
+
+        try {
+            const r = await authFetch(FIREBASE_URL + "/tournament.json", {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    teams: teams,
+                    teamPlayers: teamPlayers,
+                    teamRatings: teamRatings,
+                    games: gamesSnapshot,
+                    timeCurrent: timeSnapshot
+                })
+            }, true); // forceRefresh=true — свежий токен перед записью (сценарий 1)
+
+            const ok = await checkWriteResponse(r, 'saveMatchData');
+            if (!ok) {
+                // Откат: убираем только что добавленный матч
+                games = games.filter(function(g) { return g.id !== newMatch.id; });
+                alert("Сервер отклонил запись. Матч не сохранён. Попробуйте ещё раз.");
+                return;
+            }
+
+            await clearLiveStateInCloud();
+            refresh();
+            alert("Данные сохранены!");
+        } catch (e) {
+            // Откат при сетевой ошибке
+            games = games.filter(function(g) { return g.id !== newMatch.id; });
+            alert("Ошибка соединения. Матч не сохранён.");
+        }
     }
 
     function dropRow(indexToDelete) {
@@ -1761,7 +1798,7 @@
                     games: [],
                     timeCurrent: timeMax
                 })
-            });
+            }, true);
             const ok = await checkWriteResponse(r, 'clearAllTournamentData');
             if (!ok) {
                 alert("Сервер отклонил запись. Возможно, вы не вошли как судья.");
@@ -1777,7 +1814,7 @@
     }
 
     window.onload = async function() {
-        // Ждём, пока модуль завершит вход как «игрок»
+        // Ждём, пока модуль выполнит вход как «игрок»
         if (window.authReady) {
             try { await window.authReady; } catch (e) {}
         }
