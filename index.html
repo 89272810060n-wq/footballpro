@@ -203,6 +203,7 @@
             background: #fafbfc; border-radius: 8px;
         }
         #chart-canvas { display: block; width: 100%; height: 320px; }
+        #bump-canvas { display: block; width: 100%; height: 320px; }
         .chart-legend {
             display: flex; flex-wrap: wrap; gap: 12px;
             margin-top: 10px; font-size: 13px;
@@ -333,6 +334,14 @@
     </div>
 
     <div class="card">
+        <h2>🏁 Позиция в турнирной таблице по матчам</h2>
+        <div class="chart-wrap">
+            <canvas id="bump-canvas"></canvas>
+        </div>
+        <div class="chart-legend" id="bump-legend"></div>
+    </div>
+
+    <div class="card">
         <h2>История матчей</h2>
         <div id="history-list"></div>
     </div>
@@ -395,10 +404,6 @@
     const audioObj = new (window.AudioContext || window.webkitAudioContext)();
 
     // ================= AUTH FETCH =================
-    // Единая обёртка над fetch к Realtime Database:
-    //  - дожидается входа,
-    //  - добавляет ID-токен (параметр auth=),
-    //  - forceRefresh=true принудительно обновляет токен перед записью.
     async function authFetch(url, options = {}, forceRefresh = false) {
         const auth = window.firebaseAuth;
         if (!auth) throw new Error('Firebase Auth не инициализирован');
@@ -1280,9 +1285,6 @@
         };
         games.push(newMatch);
 
-        // 🔒 СНИМОК: фиксируем состояние games и timeCurrent НА МОМЕНТ нажатия.
-        // Это защищает от того, что startCloudListener (каждые 2 сек) перезапишет
-        // глобальный games до того, как уйдёт PUT с новым матчем.
         const gamesSnapshot = [...games];
         const timeSnapshot = timeCurrent;
 
@@ -1304,11 +1306,10 @@
                     games: gamesSnapshot,
                     timeCurrent: timeSnapshot
                 })
-            }, true); // forceRefresh=true — свежий токен перед записью (сценарий 1)
+            }, true);
 
             const ok = await checkWriteResponse(r, 'saveMatchData');
             if (!ok) {
-                // Откат: убираем только что добавленный матч
                 games = games.filter(function(g) { return g.id !== newMatch.id; });
                 alert("Сервер отклонил запись. Матч не сохранён. Попробуйте ещё раз.");
                 return;
@@ -1318,7 +1319,6 @@
             refresh();
             alert("Данные сохранены!");
         } catch (e) {
-            // Откат при сетевой ошибке
             games = games.filter(function(g) { return g.id !== newMatch.id; });
             alert("Ошибка соединения. Матч не сохранён.");
         }
@@ -1472,10 +1472,21 @@
         var pointsSeries = {};
         var matchesSeries = {};
         var matchCounts = {};
+
+        // Для bump-графика: для каждой команды массив позиций после каждого её матча.
+        // positionsSeries[team] = [posAfterMatch1, posAfterMatch2, ...]
+        // matchesSeries[team] = [1, 2, 3, ...]
+        var positionsSeries = {};
+        var matchesForPositions = {};
+        var matchCounterForPositions = {};
+
         teams.forEach(function(t) {
             pointsSeries[t] = [0];
             matchesSeries[t] = [0];
             matchCounts[t] = 0;
+            positionsSeries[t] = [];
+            matchesForPositions[t] = [];
+            matchCounterForPositions[t] = 0;
         });
 
         games.forEach(function(g) {
@@ -1496,6 +1507,34 @@
                 pointsSeries[g.t2][matchCounts[g.t2]] = data[g.t2].pts;
                 matchesSeries[g.t1][matchCounts[g.t1]] = matchCounts[g.t1];
                 matchesSeries[g.t2][matchCounts[g.t2]] = matchCounts[g.t2];
+
+                // --- Позиции после текущего матча ---
+                // Считаем промежуточную таблицу по накопленным значениям.
+                var interim = teams.map(function(t) {
+                    return {
+                        name: t,
+                        pts: data[t].pts,
+                        diff: data[t].gf - data[t].ga,
+                        gf: data[t].gf,
+                        rating: data[t].rating
+                    };
+                });
+                interim.sort(function(a, b) {
+                    if (b.pts !== a.pts) return b.pts - a.pts;
+                    if (b.diff !== a.diff) return b.diff - a.diff;
+                    if (b.gf !== a.gf) return b.gf - a.gf;
+                    return b.rating - a.rating;
+                });
+                var posMap = {};
+                interim.forEach(function(row, idx) { posMap[row.name] = idx + 1; });
+
+                // Обновляем позицию и номер матча для команд, участвовавших в этом матче
+                matchCounterForPositions[g.t1] = (matchCounterForPositions[g.t1] || 0) + 1;
+                matchCounterForPositions[g.t2] = (matchCounterForPositions[g.t2] || 0) + 1;
+                positionsSeries[g.t1].push(posMap[g.t1]);
+                matchesForPositions[g.t1].push(matchCounterForPositions[g.t1]);
+                positionsSeries[g.t2].push(posMap[g.t2]);
+                matchesForPositions[g.t2].push(matchCounterForPositions[g.t2]);
             }
         });
 
@@ -1543,6 +1582,7 @@
 
         renderScorersWithGroups(playerStats);
         drawChart(pointsSeries, matchesSeries, data, order);
+        drawBumpChart(positionsSeries, matchesForPositions, data);
     }
 
     function renderScorersWithGroups(playerStats) {
@@ -1587,6 +1627,7 @@
         }).join('');
     }
 
+    // ---------------- ГРАФИК ОЧКОВ ----------------
     function drawChart(pointsSeries, matchesSeries, data, order) {
         var canvas = document.getElementById('chart-canvas');
         var legend = document.getElementById('chart-legend');
@@ -1753,6 +1794,178 @@
         }
     }
 
+    // ---------------- BUMP-ГРАФИК (позиции в турнирной таблице) ----------------
+    // X — номер матча (1..N), Y — место (1 — сверху, 3 — снизу).
+    // Ось Y инвертирована: 1-е место рисуется вверху, 3-е — внизу.
+    function drawBumpChart(positionsSeries, matchesForPositions, data) {
+        var canvas = document.getElementById('bump-canvas');
+        var legend = document.getElementById('bump-legend');
+        if (!canvas) return;
+
+        var totalGames = games.length;
+        if (totalGames === 0) {
+            canvas.style.display = 'none';
+            if (legend) legend.innerHTML = '';
+            var wrap = canvas.parentElement;
+            var oldEmpty = wrap.querySelector('.chart-empty');
+            if (oldEmpty) oldEmpty.remove();
+            var empty = document.createElement('div');
+            empty.className = 'chart-empty';
+            empty.innerText = 'Пока нет сыгранных матчей для построения графика';
+            wrap.appendChild(empty);
+            return;
+        } else {
+            var oldEmpty2 = canvas.parentElement.querySelector('.chart-empty');
+            if (oldEmpty2) oldEmpty2.remove();
+            canvas.style.display = 'block';
+        }
+
+        var dpr = window.devicePixelRatio || 1;
+        var cssWidth = canvas.parentElement.clientWidth || 600;
+        var cssHeight = 320;
+        canvas.style.width = cssWidth + 'px';
+        canvas.style.height = cssHeight + 'px';
+        canvas.width = Math.floor(cssWidth * dpr);
+        canvas.height = Math.floor(cssHeight * dpr);
+
+        var ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+        var padL = 42, padR = 30, padT = 20, padB = 34;
+        var plotW = cssWidth - padL - padR;
+        var plotH = cssHeight - padT - padB;
+
+        // Определяем максимум матчей по любой команде
+        var maxMatches = 1;
+        teams.forEach(function(t) {
+            var ms = matchesForPositions[t] || [];
+            if (ms.length > 0) maxMatches = Math.max(maxMatches, ms[ms.length - 1]);
+        });
+        var xStep = Math.max(1, Math.ceil(maxMatches / 10));
+        var xTop = Math.ceil(maxMatches / xStep) * xStep;
+        if (xTop === 0) xTop = 1;
+
+        // Y — три позиции: 1, 2, 3. Рисуем 1-е сверху, 3-е снизу.
+        var maxPlaces = 3;
+
+        function xOf(m) { return padL + (m / xTop) * plotW; }
+        function yOf(place) {
+            // place 1 — сверху, place 3 — снизу
+            var step = plotH / (maxPlaces - 1 || 1);
+            return padT + (place - 1) * step;
+        }
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(padL, padT, plotW, plotH);
+
+        // Горизонтальные линии для позиций 1, 2, 3
+        ctx.strokeStyle = '#e9ecef';
+        ctx.lineWidth = 1;
+        ctx.font = '11px -apple-system, sans-serif';
+        ctx.fillStyle = '#888';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        for (var place = 1; place <= maxPlaces; place++) {
+            var py = yOf(place);
+            ctx.beginPath();
+            ctx.moveTo(padL, py);
+            ctx.lineTo(padL + plotW, py);
+            ctx.stroke();
+            ctx.fillText(place + '-е', padL - 6, py);
+        }
+
+        // Вертикальные линии по матчам
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        for (var x = 0; x <= xTop; x += xStep) {
+            var px = xOf(x);
+            ctx.beginPath();
+            ctx.moveTo(px, padT);
+            ctx.lineTo(px, padT + plotH);
+            ctx.stroke();
+            ctx.fillText(String(x), px, padT + plotH + 6);
+        }
+
+        // Подписи осей
+        ctx.fillStyle = '#555';
+        ctx.font = 'bold 11px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Матчи', padL + plotW / 2, padT + plotH + 20);
+        ctx.save();
+        ctx.translate(12, padT + plotH / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText('Место', 0, 0);
+        ctx.restore();
+
+        // Итоговые места (для легенды)
+        var sortedByPts = [...teams].sort(function(a, b) {
+            if (data[b].pts !== data[a].pts) return data[b].pts - data[a].pts;
+            if (data[b].diff !== data[a].diff) return data[b].diff - data[a].diff;
+            if (data[b].gf !== data[a].gf) return data[b].gf - data[a].gf;
+            return data[b].rating - data[a].rating;
+        });
+        var placeByTeam = {};
+        sortedByPts.forEach(function(t, idx) { placeByTeam[t] = idx + 1; });
+
+        // Линии команд
+        teams.forEach(function(t, teamIdx) {
+            var color = getTeamColor(t, teamIdx);
+            var xs = matchesForPositions[t] || [];
+            var ys = positionsSeries[t] || [];
+            if (xs.length === 0) return;
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.5;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            for (var k = 0; k < xs.length; k++) {
+                var xx = xOf(xs[k]);
+                var yy = yOf(ys[k]);
+                if (k === 0) ctx.moveTo(xx, yy);
+                else ctx.lineTo(xx, yy);
+            }
+            ctx.stroke();
+
+            // Точки
+            for (var k2 = 0; k2 < xs.length; k2++) {
+                var px2 = xOf(xs[k2]);
+                var py2 = yOf(ys[k2]);
+                ctx.beginPath();
+                ctx.fillStyle = color;
+                ctx.arc(px2, py2, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // Подпись места рядом с точкой
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 10px -apple-system, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(ys[k2]), px2, py2 + 0.5);
+            }
+        });
+
+        // Легенда
+        if (legend) {
+            var legendHtml = teams.map(function(t, i) {
+                var color = getTeamColor(t, i);
+                var place = placeByTeam[t];
+                var placeCls = place === 1 ? 'p1' : (place === 2 ? 'p2' : (place === 3 ? 'p3' : ''));
+                return '<div class="chart-legend-item">' +
+                    '<span class="chart-legend-swatch" style="background:' + color + ';"></span>' +
+                    '<span style="font-weight:bold; color:' + color + ';">' + t + '</span>' +
+                    '<span style="color:#666;">— итог: ' + place + '-е место</span>' +
+                    '<span class="chart-legend-place ' + placeCls + '">' + place + '</span>' +
+                '</div>';
+            }).join('');
+            legend.innerHTML = legendHtml;
+        }
+    }
+
     window.addEventListener('resize', function() {
         if (typeof refresh === 'function') refresh();
     });
@@ -1814,7 +2027,6 @@
     }
 
     window.onload = async function() {
-        // Ждём, пока модуль выполнит вход как «игрок»
         if (window.authReady) {
             try { await window.authReady; } catch (e) {}
         }
