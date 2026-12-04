@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>История игровых дней</title>
+
+    <!-- ================= Firebase Auth (модуль) ================= -->
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
+      import { getAuth, signInWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-auth.js";
+
+      const firebaseConfig = {
+          apiKey: "AIzaSyDsJEoG3rtbOla81Ni7CStVeOYhKdK5qNw",
+          authDomain: "football-7ea89.firebaseapp.com",
+          databaseURL: "https://football-7ea89-default-rtdb.europe-west1.firebasedatabase.app",
+          projectId: "football-7ea89",
+          storageBucket: "football-7ea89.firebasestorage.app",
+          messagingSenderId: "300547147896",
+          appId: "1:300547147896:web:1f05e11a83314c8af3058d"
+        };
+
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      window.firebaseAuth = auth;
+
+      window.authReady = new Promise((resolve) => {
+        onAuthStateChanged(auth, (user) => {
+          if (user) resolve(user);
+        });
+      });
+
+      // Чтение под «игроком»
+      signInWithEmailAndPassword(auth, 'player@football.local', 'player123')
+        .then(() => console.log('Вход как игрок выполнен'))
+        .catch(err => console.error('Ошибка входа игрока:', err));
+    </script>
+
+    <style>
+        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; }
+        body { font-family: -apple-system, sans-serif; margin: 10px; background: #f0f2f5; padding-bottom: 30px; }
+        .card { background: white; padding: 15px; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .flex-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 8px; }
+        h1 { font-size: 20px; margin: 0; color: var(--drk); }
+        h2 { font-size: 16px; margin: 0 0 10px 0; color: #555; }
+        .btn-set { background: #e9ecef; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; text-decoration: none; color: var(--drk); display: inline-block; }
+        .btn-set.primary { background: #ffc107; }
+        a.btn-set:hover { background: #dee2e6; }
+
+        table { width: 100%; border-collapse: collapse; text-align: center; margin-top: 10px; }
+        th, td { padding: 10px 5px; border-bottom: 1px solid #eee; font-size: 13px; }
+        th { background: var(--drk); color: white; }
+        .badge-rating { font-weight: bold; color: var(--prm); font-size: 14px; }
+
+        .history-item {
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 8px; padding: 10px 12px; border: 1px solid #eee; border-radius: 8px;
+            margin-bottom: 8px; background: #fafbfc; flex-wrap: wrap;
+        }
+        .history-item .h-meta { flex: 1; min-width: 180px; }
+        .history-item .h-date { font-weight: bold; color: var(--drk); font-size: 14px; }
+        .history-item .h-sub { font-size: 12px; color: #666; margin-top: 2px; }
+        .history-item .h-actions { display: flex; gap: 6px; }
+        .btn-small {
+            padding: 8px 12px; border-radius: 6px; font-weight: bold; cursor: pointer;
+            font-size: 13px; border: 1px solid var(--prm); background: #fff; color: var(--prm);
+        }
+        .btn-small:hover { background: #eaf3ff; }
+        .history-empty { color: #888; font-style: italic; text-align: center; padding: 12px; font-size: 13px; }
+
+        .day-view { display: none; }
+        .day-view.visible { display: block; }
+        #list-view.hidden { display: none; }
+
+        .day-banner {
+            background: #fff3cd; border: 2px solid #ffd75e; color: #8a5a00;
+            padding: 12px 14px; border-radius: 10px; margin-bottom: 15px;
+            font-weight: bold; display: flex; align-items: center; justify-content: space-between;
+            gap: 10px; flex-wrap: wrap;
+        }
+        .btn-exit { background: var(--drk); color: white; border: none; padding: 10px 16px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; }
+
+        .chart-wrap { position: relative; width: 100%; overflow: hidden; background: #fafbfc; border-radius: 8px; }
+        #chart-canvas { display: block; width: 100%; height: 320px; }
+        #bump-canvas { display: block; width: 100%; height: 320px; }
+        .chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 13px; }
+        .chart-legend-item { display: flex; align-items: center; gap: 6px; background: #fff; padding: 4px 10px; border-radius: 14px; border: 1px solid #eee; }
+        .chart-legend-swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+
+        .match { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+        .match .m-scorers { font-size: 12px; color: #666; margin-top: 2px; }
+
+        .roster-view-team { background: #f8f9fa; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+        .roster-view-team h3 { margin: 0 0 6px 0; font-size: 15px; color: var(--drk); display: flex; justify-content: space-between; align-items: center; }
+        .roster-view-rating { font-size: 12px; color: var(--prm); background: #e7f1ff; padding: 2px 8px; border-radius: 10px; font-weight: bold; }
+        .roster-view-player { font-size: 14px; padding: 4px 0; border-bottom: 1px dashed #e0e0e0; display: flex; justify-content: space-between; }
+        .roster-view-player:last-child { border-bottom: none; }
+        .roster-view-player.empty { color: #bbb; font-style: italic; }
+        .roster-view-avg { color: #666; font-size: 12px; }
+
+        .scorers-group-1 { background: #ffe0e0; }
+        .scorers-group-2 { background: #e0ffe2; }
+        .scorers-group-3 { background: #e0ecff; }
+        .scorers-group-4 { background: #fff4d6; }
+        .scorers-group-5 { background: #f0e0ff; }
+        .scorers-group-6 { background: #ffecd9; }
+        .scorers-group-7 { background: #d9f6f6; }
+        .scorers-group-8 { background: #f7e2ef; }
+        .scorers-row-top td { font-weight: 900; }
+
+        .autogoal-name { font-style: italic; color: #8a5a00; }
+    </style>
+</head>
+<body>
+
+    <div class="flex-hdr">
+        <h1>📚 История игровых дней</h1>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <a class="btn-set" href="https://89272810060n-wq.github.io/footballpro/">← Назад в турнир</a>
+            <a class="btn-set primary" href="https://89272810060n-wq.github.io/footballseason/">🏆 Рейтинг сезона</a>
+        </div>
+    </div>
+
+    <!-- ===== СПИСОК ДНЕЙ ===== -->
+    <div id="list-view">
+        <div class="card">
+            <h2>Выберите игровой день</h2>
+            <div id="history-list"><div class="history-empty">Загрузка...</div></div>
+        </div>
+    </div>
+
+    <!-- ===== ПРОСМОТР ДНЯ ===== -->
+    <div id="day-view" class="day-view">
+        <div class="day-banner">
+            <span id="day-banner-text">📖 День</span>
+            <button class="btn-exit" onclick="exitDayView()">🚪 Закрыть день</button>
+        </div>
+
+        <div class="card" style="overflow-x: auto;">
+            <h2>Таблица результатов</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="text-align:left; padding-left:10px;">Команда</th>
+                        <th>В</th><th>Н</th><th>П</th><th>Мячи</th>
+                        <th>Разница</th><th>Рейтинг</th><th>Очки</th>
+                    </tr>
+                </thead>
+                <tbody id="table-body"></tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <h2>📈 Динамика очков команд по матчам</h2>
+            <div class="chart-wrap"><canvas id="chart-canvas"></canvas></div>
+            <div class="chart-legend" id="chart-legend"></div>
+        </div>
+
+        <div class="card">
+            <h2>🏁 Позиция в турнирной таблице по матчам</h2>
+            <div class="chart-wrap"><canvas id="bump-canvas"></canvas></div>
+            <div class="chart-legend" id="bump-legend"></div>
+        </div>
+
+        <div class="card">
+            <h2>История матчей</h2>
+            <div id="history-list-matches"></div>
+        </div>
+
+        <div class="card">
+            <h2>⚽ Лучшие бомбардиры дня</h2>
+            <table>
+                <thead>
+                    <tr><th style="width:10%;">№</th><th style="text-align:left; padding-left:10px;">Игрок</th><th style="width:25%;">Голы</th></tr>
+                </thead>
+                <tbody id="scorers-body"></tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <h2>👁 Составы команд на этот день</h2>
+            <div id="roster-viewer-container"></div>
+        </div>
+    </div>
+
+<script>
+    const FIREBASE_URL = "https://football-7ea89-default-rtdb.europe-west1.firebasedatabase.app";
+    const AUTOGOAL = "Автогол";
+
+    async function authFetch(url, options = {}) {
+        const auth = window.firebaseAuth;
+        if (!auth) throw new Error('Firebase Auth не инициализирован');
+        if (!auth.currentUser && window.authReady) {
+            try { await window.authReady; } catch (e) {}
+        }
+        if (!auth.currentUser) throw new Error('Нет активного пользователя');
+        const token = await auth.currentUser.getIdToken();
+        const sep = url.includes('?') ? '&' : '?';
+        return fetch(`${url}${sep}auth=${token}`, options);
+    }
+
+    // ===== Цвета команд =====
+    const TEAM_COLOR_MAP = { "красные": "#e53935", "синие": "#1e88e5", "зеленые": "#43a047", "зелёные": "#43a047" };
+    const TEAM_COLOR_PALETTE = ["#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#00acc1", "#6d4c41", "#d81b60"];
+    function getTeamColor(name, idx) {
+        var key = (name || "").toLowerCase().trim();
+        if (TEAM_COLOR_MAP[key]) return TEAM_COLOR_MAP[key];
+        if (key.indexOf("крас") === 0) return "#e53935";
+        if (key.indexOf("син") === 0) return "#1e88e5";
+        if (key.indexOf("зел") === 0) return "#43a047";
+        return TEAM_COLOR_PALETTE[idx % TEAM_COLOR_PALETTE.length];
+    }
+
+    // ================= СПИСОК ДНЕЙ =================
+    async function loadHistoryList() {
+        const container = document.getElementById('history-list');
+        if (!container) return;
+        try {
+            const res = await authFetch(FIREBASE_URL + "/season_history.json");
+            if (!res.ok) { container.innerHTML = '<div class="history-empty">Не удалось загрузить историю</div>'; return; }
+            const data = await res.json();
+            if (!data || !Object.keys(data).length) {
+                container.innerHTML = '<div class="history-empty">История пуста. Занесите результаты в рейтинге сезона.</div>';
+                return;
+            }
+            const keys = Object.keys(data).sort().reverse();
+            container.innerHTML = keys.map(function(k) {
+                const item = data[k] || {};
+                const snap = item.snapshot || {};
+                const gamesCount = (snap.games || []).length;
+                const dayPts = item.dayPts || {};
+                const dayPtsText = Object.keys(dayPts).map(function(t) { return t + ': ' + dayPts[t]; }).join(', ');
+                const dateStr = k.replace('day_', '');
+                return '<div class="history-item">' +
+                    '<div class="h-meta">' +
+                        '<div class="h-date">📅 ' + dateStr + '</div>' +
+                        '<div class="h-sub">Матчей: ' + gamesCount + (dayPtsText ? ' · ' + dayPtsText : '') + '</div>' +
+                    '</div>' +
+                    '<div class="h-actions">' +
+                        '<button class="btn-small" onclick="viewDay(\'' + k + '\')">👁 Открыть</button>' +
+                    '</div>' +
+                '</div>';
+            }).join('');
+        } catch (e) {
+            container.innerHTML = '<div class="history-empty">Ошибка загрузки истории</div>';
+        }
+    }
+
+    // ================= ПРОСМОТР ДНЯ =================
+    async function viewDay(key) {
+        try {
+            const res = await authFetch(FIREBASE_URL + "/season_history/" + key + ".json");
+            if (!res.ok) { alert('Не удалось загрузить день'); return; }
+            const item = await res.json();
+            if (!item || !item.snapshot) { alert('Данные дня повреждены или отсутствуют'); return; }
+
+            document.getElementById('list-view').classList.add('hidden');
+            const dayView = document.getElementById('day-view');
+            dayView.classList.add('visible');
+
+            const dateStr = key.replace('day_', '');
+            document.getElementById('day-banner-text').innerText = '📖 День: ' + dateStr;
+
+            const snap = item.snapshot;
+            renderResultsTable(snap.teams || [], snap.teamRatings || {}, snap.games || []);
+            drawCharts(snap.teams || [], snap.games || [], snap.teamRatings || {});
+            renderMatchHistory(snap.games || []);
+            renderScorers(snap.games || []);
+            renderRosterViewer(snap.teams || [], snap.teamPlayers || {}, snap.teamRatings || {});
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch (e) {
+            alert('Ошибка загрузки: ' + e.message);
+        }
+    }
+
+    function exitDayView() {
+        document.getElementById('day-view').classList.remove('visible');
+        document.getElementById('list-view').classList.remove('hidden');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ================= ТАБЛИЦА РЕЗУЛЬТАТОВ =================
+    function renderResultsTable(teams, teamRatings, games) {
+        const tbody = document.getElementById('table-body');
+        if (!tbody) return;
+        if (!teams.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="color:#888; padding:20px;">Нет данных</td></tr>';
+            return;
+        }
+        const data = {};
+        teams.forEach(function(t) { data[t] = { w:0, d:0, l:0, gf:0, ga:0, pts:0, rating: teamRatings[t] || 0 }; });
+        games.forEach(function(g) {
+            if (!data[g.t1] || !data[g.t2]) return;
+            data[g.t1].gf += g.s1; data[g.t1].ga += g.s2;
+            data[g.t2].gf += g.s2; data[g.t2].ga += g.s1;
+            if (g.s1 > g.s2) { data[g.t1].w++; data[g.t1].pts += 3; data[g.t2].l++; }
+            else if (g.s1 < g.s2) { data[g.t2].w++; data[g.t2].pts += 3; data[g.t1].l++; }
+            else { data[g.t1].d++; data[g.t1].pts += 1; data[g.t2].d++; data[g.t2].pts += 1; }
+        });
+        const rows = teams.map(function(t) {
+            const d = data[t];
+            return { name: t, w: d.w, d: d.d, l: d.l, gf: d.gf, ga: d.ga, diff: d.gf - d.ga, rating: d.rating, pts: d.pts };
+        });
+        rows.sort(function(a, b) {
+            if (b.pts !== a.pts) return b.pts - a.pts;
+            if (b.diff !== a.diff) return b.diff - a.diff;
+            if (b.gf !== a.gf) return b.gf - a.gf;
+            return b.rating - a.rating;
+        });
+        tbody.innerHTML = rows.map(function(r) {
+            return '<tr>' +
+                '<td style="text-align:left; padding-left:10px; font-weight:bold;">' + r.name + '</td>' +
+                '<td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td>' +
+                '<td>' + r.gf + ':' + r.ga + '</td>' +
+                '<td>' + (r.diff > 0 ? '+' : '') + r.diff + '</td>' +
+                '<td><span class="badge-rating">' + r.rating.toFixed(2) + '</span></td>' +
+                '<td><b>' + r.pts + '</b></td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    // ================= ИСТОРИЯ МАТЧЕЙ =================
+    function renderMatchHistory(games) {
+        const c = document.getElementById('history-list-matches');
+        if (!c) return;
+        if (!games.length) { c.innerHTML = '<div style="color:#888; padding:12px; text-align:center; font-style:italic;">Матчей нет</div>'; return; }
+        const sorted = games.slice().sort(function(a, b) { return (a.id || 0) - (b.id || 0); });
+        c.innerHTML = sorted.map(function(g) {
+            function sc(list) { return (list && list.length) ? '<div class="m-scorers">' + list.join(', ') + '</div>' : ''; }
+            return '<div class="match">' +
+                '<div style="flex:1;">' +
+                    '<div style="font-weight:bold;">' + g.t1 + ' — ' + g.t2 + '</div>' +
+                    sc(g.scorers1) + sc(g.scorers2) +
+                '</div>' +
+                '<div style="font-size:18px; font-weight:bold; min-width:70px; text-align:center;">' + g.s1 + ' : ' + g.s2 + '</div>' +
+            '</div>';
+        }).join('');
+    }
+
+    // ================= БОМБАРДИРЫ ДНЯ =================
+    function renderScorers(games) {
+        const tbody = document.getElementById('scorers-body');
+        if (!tbody) return;
+        const stats = {};
+        games.forEach(function(g) {
+            if (g.scorers1) g.scorers1.forEach(function(p) { stats[p] = (stats[p] || 0) + 1; });
+            if (g.scorers2) g.scorers2.forEach(function(p) { stats[p] = (stats[p] || 0) + 1; });
+        });
+        const arr = Object.keys(stats).map(function(n) { return { name: n, goals: stats[n] }; })
+            .sort(function(a, b) { if (b.goals !== a.goals) return b.goals - a.goals; return a.name.localeCompare(b.name); });
+        if (!arr.length) { tbody.innerHTML = '<tr><td colspan="3" style="color:#888; padding:16px;">Голов нет</td></tr>'; return; }
+        const counts = {};
+        arr.forEach(function(p) { if (p.name !== AUTOGOAL) counts[p.goals] = (counts[p.goals] || 0) + 1; });
+        const grouped = Object.keys(counts).map(Number).filter(function(g) { return counts[g] >= 2; }).sort(function(a, b) { return b - a; });
+        const cmap = {};
+        grouped.forEach(function(g, idx) { cmap[g] = 'scorers-group-' + ((idx % 8) + 1); });
+        let maxG = 0;
+        arr.forEach(function(p) { if (p.name !== AUTOGOAL && p.goals > maxG) maxG = p.goals; });
+        tbody.innerHTML = arr.map(function(p, idx) {
+            const isAuto = (p.name === AUTOGOAL);
+            const cls = [];
+            if (!isAuto && cmap[p.goals]) cls.push(cmap[p.goals]);
+            if (!isAuto && p.goals === maxG && p.goals > 0) cls.push('scorers-row-top');
+            const clsAttr = cls.length ? ' class="' + cls.join(' ') + '"' : '';
+            const name = isAuto ? '<span class="autogoal-name">' + p.name + '</span>' : p.name;
+            return '<tr' + clsAttr + '><td>' + (idx + 1) + '</td>' +
+                '<td style="text-align:left; padding-left:10px; font-weight:bold;">' + name + '</td>' +
+                '<td>' + p.goals + '</td></tr>';
+        }).join('');
+    }
+
+    // ================= СОСТАВЫ (сила на тот день) =================
+    function renderRosterViewer(teams, teamPlayers, teamRatings) {
+        const c = document.getElementById('roster-viewer-container');
+        if (!c) return;
+        if (!teams.length) { c.innerHTML = '<div style="color:#888; text-align:center; padding:12px; font-style:italic;">Составы не заданы</div>'; return; }
+        c.innerHTML = teams.map(function(t) {
+            const players = (teamPlayers[t] || []).filter(function(p) { return p !== AUTOGOAL; });
+            const teamRating = teamRatings[t];
+            const playersHtml = players.length
+                ? players.map(function(p) {
+                    return '<div class="roster-view-player"><span>' + p + '</span></div>';
+                }).join('')
+                : '<div class="roster-view-player empty">Состав не задан</div>';
+            const ratingBadge = (teamRating !== undefined && teamRating !== null)
+                ? '<span class="roster-view-rating">Σ ' + Number(teamRating).toFixed(2) + '</span>'
+                : '<span class="roster-view-rating">Σ —</span>';
+            return '<div class="roster-view-team"><h3>' + t + ' ' + ratingBadge + '</h3>' + playersHtml + '</div>';
+        }).join('');
+    }
+
+    // ================= ГРАФИКИ =================
+    function drawCharts(teams, games, teamRatings) {
+        drawPointsChart(teams, games);
+        drawBumpChart(teams, games, teamRatings);
+    }
+
+    function drawPointsChart(teams, games) {
+        const canvas = document.getElementById('chart-canvas');
+        const legend = document.getElementById('chart-legend');
+        if (!canvas) return;
+        const wrap = canvas.parentElement;
+        const W = wrap.clientWidth || 600, H = 320;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = W * dpr; canvas.height = H * dpr;
+        canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(1,0,0,1,0,0); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+
+        if (!teams.length || !games.length) { drawEmpty(ctx, W, H, 'Нет матчей для графика'); if (legend) legend.innerHTML = ''; return; }
+
+        const pts = {};
+        teams.forEach(function(t) { pts[t] = [0]; });
+        const sorted = games.slice().sort(function(a, b) { return (a.id || 0) - (b.id || 0); });
+        sorted.forEach(function(g) {
+            if (!pts[g.t1] || !pts[g.t2]) return;
+            let p1 = 0, p2 = 0;
+            if (g.s1 > g.s2) { p1 = 3; } else if (g.s1 < g.s2) { p2 = 3; } else { p1 = 1; p2 = 1; }
+            pts[g.t1].push(pts[g.t1][pts[g.t1].length - 1] + p1);
+            pts[g.t2].push(pts[g.t2][pts[g.t2].length - 1] + p2);
+        });
+        const maxMatch = Math.max.apply(null, teams.map(function(t) { return pts[t].length - 1; }));
+        if (maxMatch === 0) { drawEmpty(ctx, W, H, 'Нет данных'); if (legend) legend.innerHTML = ''; return; }
+        let maxPts = 0;
+        teams.forEach(function(t) { pts[t].forEach(function(v) { if (v > maxPts) maxPts = v; }); });
+        maxPts = Math.max(maxPts, 3);
+
+        const padL = 36, padR = 12, padT = 12, padB = 28;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        ctx.strokeStyle = '#e0e0e0'; ctx.lineWidth = 1; ctx.beginPath();
+        for (let i = 0; i <= 4; i++) { const y = padT + plotH * (i / 4); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); }
+        ctx.stroke();
+        ctx.fillStyle = '#888'; ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        for (let i = 0; i <= 4; i++) { ctx.fillText(String(Math.round(maxPts * (1 - i / 4))), padL - 6, padT + plotH * (i / 4)); }
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        const stepX = plotW / Math.max(maxMatch, 1);
+        for (let i = 0; i <= maxMatch; i++) ctx.fillText(String(i), padL + stepX * i, padT + plotH + 6);
+
+        teams.forEach(function(t, idx) {
+            const color = getTeamColor(t, idx);
+            const arr = pts[t];
+            ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+            arr.forEach(function(v, i) {
+                const x = padL + stepX * i, y = padT + plotH - (v / maxPts) * plotH;
+                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            ctx.fillStyle = color;
+            arr.forEach(function(v, i) {
+                const x = padL + stepX * i, y = padT + plotH - (v / maxPts) * plotH;
+                ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+            });
+        });
+        if (legend) legend.innerHTML = teams.map(function(t, idx) {
+            return '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + getTeamColor(t, idx) + '"></span>' + t + '</div>';
+        }).join('');
+    }
+
+    function drawBumpChart(teams, games, teamRatings) {
+        const canvas = document.getElementById('bump-canvas');
+        const legend = document.getElementById('bump-legend');
+        if (!canvas) return;
+        const wrap = canvas.parentElement;
+        const W = wrap.clientWidth || 600, H = 320;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = W * dpr; canvas.height = H * dpr;
+        canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(1,0,0,1,0,0); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+
+        if (!teams.length || !games.length) { drawEmpty(ctx, W, H, 'Нет матчей для графика'); if (legend) legend.innerHTML = ''; return; }
+
+        const data = {};
+        teams.forEach(function(t) { data[t] = { gf: 0, ga: 0, pts: 0, rating: teamRatings[t] || 0 }; });
+        const sorted = games.slice().sort(function(a, b) { return (a.id || 0) - (b.id || 0); });
+        const positions = {};
+        teams.forEach(function(t) { positions[t] = []; });
+        let matchCount = 0;
+
+        sorted.forEach(function(g) {
+            if (!data[g.t1] || !data[g.t2]) return;
+            matchCount++;
+            data[g.t1].gf += g.s1; data[g.t1].ga += g.s2;
+            data[g.t2].gf += g.s2; data[g.t2].ga += g.s1;
+            if (g.s1 > g.s2) data[g.t1].pts += 3;
+            else if (g.s1 < g.s2) data[g.t2].pts += 3;
+            else { data[g.t1].pts += 1; data[g.t2].pts += 1; }
+            const interim = teams.map(function(t) {
+                return { name: t, pts: data[t].pts, diff: data[t].gf - data[t].ga, gf: data[t].gf, rating: data[t].rating };
+            });
+            interim.sort(function(a, b) {
+                if (b.pts !== a.pts) return b.pts - a.pts;
+                if (b.diff !== a.diff) return b.diff - a.diff;
+                if (b.gf !== a.gf) return b.gf - a.gf;
+                return b.rating - a.rating;
+            });
+            const pm = {};
+            interim.forEach(function(row, i) { pm[row.name] = i + 1; });
+            teams.forEach(function(t) { positions[t].push(pm[t]); });
+        });
+
+        if (matchCount === 0) { drawEmpty(ctx, W, H, 'Нет данных'); if (legend) legend.innerHTML = ''; return; }
+
+        const padL = 36, padR = 12, padT = 12, padB = 28;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const stepX = plotW / Math.max(matchCount - 1, 1);
+        const stepY = plotH / Math.max(teams.length - 1, 1);
+
+        ctx.strokeStyle = '#e0e0e0'; ctx.lineWidth = 1; ctx.beginPath();
+        for (let i = 0; i < teams.length; i++) { const y = padT + stepY * i; ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); }
+        ctx.stroke();
+        ctx.fillStyle = '#888'; ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        teams.forEach(function(t, i) { ctx.fillText(String(i + 1), padL - 6, padT + stepY * i); });
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        for (let i = 0; i < matchCount; i++) ctx.fillText(String(i + 1), padL + stepX * i, padT + plotH + 6);
+
+        teams.forEach(function(t, idx) {
+            const color = getTeamColor(t, idx);
+            const arr = positions[t];
+            ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+            arr.forEach(function(pos, i) {
+                const x = padL + stepX * i, y = padT + stepY * (pos - 1);
+                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            ctx.fillStyle = color;
+            arr.forEach(function(pos, i) {
+                const x = padL + stepX * i, y = padT + stepY * (pos - 1);
+                ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+            });
+        });
+        if (legend) legend.innerHTML = teams.map(function(t, idx) {
+            return '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + getTeamColor(t, idx) + '"></span>' + t + '</div>';
+        }).join('');
+    }
+
+    function drawEmpty(ctx, W, H, text) {
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = '#888'; ctx.font = '13px -apple-system, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(text, W / 2, H / 2);
+    }
+
+    window.addEventListener('resize', function() {
+        // перерисовка графиков при ресайзе, если открыт день
+        if (document.getElementById('day-view').classList.contains('visible')) {
+            const day = window._lastDay;
+            if (day) drawCharts(day.teams || [], day.games || [], day.teamRatings || {});
+        }
+    });
+
+    // Сохраняем последний открытый день для ресайза
+    const _origViewDay = viewDay;
+    window.viewDay = async function(key) {
+        await _origViewDay(key);
+        try {
+            const res = await authFetch(FIREBASE_URL + "/season_history/" + key + ".json");
+            const item = await res.json();
+            if (item && item.snapshot) window._lastDay = item.snapshot;
+        } catch (e) {}
+    };
+
+    window.onload = async function() {
+        if (window.authReady) { try { await window.authReady; } catch (e) {} }
+        loadHistoryList();
+    };
+</script>
+</body>
+</html>
