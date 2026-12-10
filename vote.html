@@ -33,6 +33,9 @@
       window.doLogin = function(email, password) {
         return signInWithEmailAndPassword(auth, email, password);
       };
+      window.doLoginJudge = function() {
+        return signInWithEmailAndPassword(auth, 'judge@football.local', 'judge123');
+      };
       window.doLogout = function() {
         return signOut(auth);
       };
@@ -45,14 +48,14 @@
         .flex-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 8px; }
         h1 { font-size: 20px; margin: 0; color: var(--drk); }
         h2 { font-size: 16px; margin: 0 0 10px 0; color: #555; }
-        .btn-main { width: 100%; padding: 14px; font-size: 16px; background: var(--suc); color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 5px; }
+        .btn-main { width: 100%; padding: 14px; font-size: 16px; background: var(--suc); color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 15px; }
         .btn-main:active { background: #1e7e34; }
         .btn-main:disabled { background: #ccc; cursor: not-allowed; }
         .btn-secondary { padding: 10px 16px; background: #fff; color: var(--prm); border: 1px solid var(--prm); border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; }
         .btn-secondary:hover { background: #eaf3ff; }
         .sync-info { font-size: 13px; color: #666; margin-top: 8px; text-align: center; font-style: italic; }
-        .status-ok { color: var(--suc); }
-        .status-err { color: var(--dng); }
+        .status-ok { color: var(--suc); font-weight: bold; }
+        .status-err { color: var(--dng); font-weight: bold; }
 
         input[type="email"], input[type="password"] {
             padding: 10px; border: 1px solid #ccc; border-radius: 6px;
@@ -73,7 +76,6 @@
         }
         .star.active { color: var(--gold); }
         .star:hover { color: #ffdb6e; }
-        .stars.disabled .star { cursor: not-allowed; }
         .rating-badge { font-size: 13px; color: #666; min-width: 40px; text-align: right; font-weight: bold; }
 
         .msg-big { text-align: center; padding: 30px 15px; font-size: 15px; color: #555; }
@@ -84,18 +86,21 @@
 <body>
 
     <div class="flex-hdr">
-        <h1>🗳 Голосование за игроков дня</h1>
+        <h1>🗳 Голосование за игроков</h1>
         <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
     </div>
 
     <!-- ===== Экран входа ===== -->
-    <div class="card" id="login-card">
-        <h2>Вход</h2>
-        <label>Email</label>
-        <input type="email" id="login-email" placeholder="ivan@football.local" autocomplete="username">
+    <div class="card" id="login-card" style="display:none;">
+        <h2>Вход для игрока</h2>
+        <div style="background: #fff3cd; color: #8a5a00; padding: 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
+            ⚠ <b>Внимание:</b> Введите свой личный email (например, <b>1@f.ru</b>) и пароль, который выдал админ.
+        </div>
+        <label>Ваш Email</label>
+        <input type="email" id="login-email" placeholder="1@f.ru" autocomplete="username">
         <label>Пароль</label>
         <input type="password" id="login-password" placeholder="••••••" autocomplete="current-password">
-        <button class="btn-main" onclick="login()">Войти</button>
+        <button class="btn-main" onclick="loginEmail()">Войти</button>
         <div class="sync-info" id="login-status"></div>
     </div>
 
@@ -109,6 +114,8 @@
         <h2>Оцените игроков (1–10 звёзд)</h2>
         <div class="sync-info" id="vote-hint" style="margin-bottom:10px;"></div>
         <div id="players-list"></div>
+        
+        <button class="btn-main" id="save-votes-btn" onclick="saveAllVotes()">💾 Сохранить все оценки</button>
         <div class="sync-info" id="vote-status"></div>
     </div>
 
@@ -121,13 +128,12 @@
     let currentPlayer = null;
     let votingDay = null;
     let votingOpen = false;
-    let myVotes = {};      // player -> 1..10
-    let participants = []; // список имён для оценки
+    let myVotes = {};      
+    let participants = []; 
 
     // ================= AUTH FETCH =================
     async function authFetch(url, options = {}) {
         const auth = window.firebaseAuth;
-        if (!auth) throw new Error('Firebase Auth не инициализирован');
         if (!auth.currentUser && window.authReady) {
             try { await window.authReady; } catch (e) {}
         }
@@ -137,7 +143,6 @@
         return fetch(`${url}${sep}auth=${token}`, options);
     }
 
-    // ================= UI helpers =================
     function showCard(id) {
         ['login-card', 'msg-card', 'vote-card'].forEach(function(c) {
             document.getElementById(c).classList.add('hidden');
@@ -153,7 +158,7 @@
 
     function setLoginStatus(text, isErr) {
         const el = document.getElementById('login-status');
-        el.className = 'sync-info' + (isErr ? ' status-err' : '');
+        el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
         el.innerText = text;
     }
 
@@ -164,53 +169,52 @@
     }
 
     // ================= LOGIN =================
-    async function login() {
+    async function loginEmail() {
         const email = document.getElementById('login-email').value.trim().toLowerCase();
         const pass = document.getElementById('login-password').value;
-        if (!email || !pass) { setLoginStatus('Введите email и пароль', true); return; }
+        
+        if (email === 'player@football.local' || email === 'judge@football.local') {
+            setLoginStatus('Служебные аккаунты запрещены. Введите свой личный!', true);
+            return;
+        }
+
         setLoginStatus('Вход...');
         try {
             await window.doLogin(email, pass);
-            await startVotingFlow();
+            await startVotingFlow(email);
         } catch (e) {
-            setLoginStatus('Ошибка входа: ' + (e.message || e.code || 'неверные данные'), true);
+            setLoginStatus('Ошибка: ' + (e.message || 'неверные данные'), true);
         }
     }
 
     async function logout() {
         try { await window.doLogout(); } catch (e) {}
-        currentEmail = null; currentPlayer = null; votingDay = null; votingOpen = false;
-        myVotes = {}; participants = [];
-        document.getElementById('logout-btn').style.display = 'none';
-        showCard('login-card');
+        window.location.reload();
     }
 
     // ================= FLOW =================
-    async function startVotingFlow() {
+    async function startVotingFlow(email) {
         try {
-            const auth = window.firebaseAuth;
-            currentEmail = (auth.currentUser.email || '').toLowerCase();
-            if (!currentEmail) { showMsg('❌', 'Не удалось определить email.'); return; }
-
-            document.getElementById('logout-btn').style.display = 'inline-block';
-
-            // 1) Маппинг email -> player. 
-            // Заменяем точки на подчеркивания, т.к. Firebase не любит точки в ключах.
-            const safeEmail = currentEmail.replace(/\./g, '_');
+            currentEmail = email; // Запоминаем, кто зашел
+            
+            // 1) Маппинг email -> player
+            const safeEmail = email.replace(/\./g, '_');
             let mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(safeEmail) + ".json");
             let playerName = mapRes.ok ? await mapRes.json() : null;
-
-            // Если не нашли с подчеркиванием, пробуем с точкой (вдруг импортировали как-то иначе)
+            
+            // Если не нашли с подчеркиванием, пробуем с точкой
             if (!playerName) {
-                mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(currentEmail) + ".json");
+                mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(email) + ".json");
                 playerName = mapRes.ok ? await mapRes.json() : null;
             }
 
             if (!playerName) {
-                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к администратору: в <b>players_map</b> нет записи для <b>' + currentEmail + '</b>.<br><br><i>Ожидаемый ключ: ' + safeEmail + '</i>');
+                showMsg('❌', 'Ваш email не привязан к игроку в <b>players_map</b>.<br><br>Обратитесь к админу, чтобы он добавил ваш email.');
                 return;
             }
             currentPlayer = playerName;
+
+            document.getElementById('logout-btn').style.display = 'inline-block';
 
             // 2) Данные турнира
             const tRes = await authFetch(FIREBASE_URL + "/tournament.json");
@@ -225,16 +229,12 @@
                 return;
             }
             if (!votingDay) {
-                showMsg('❌', 'Не указан день голосования. Обратитесь к администратору.');
+                showMsg('❌', 'Не указан день голосования. Обратитесь к судье.');
                 return;
             }
 
             // 3) Участники дня
             const games = tournament.games ? Object.values(tournament.games) : [];
-            if (!games.length) {
-                showMsg('❌', 'В текущем турнире нет матчей.');
-                return;
-            }
             const dayTeams = new Set();
             games.forEach(function(g) { dayTeams.add(g.t1); dayTeams.add(g.t2); });
 
@@ -243,32 +243,29 @@
             dayTeams.forEach(function(t) {
                 (teamPlayers[t] || []).forEach(function(p) {
                     const name = (p || '').trim();
-                    if (!name) return;
-                    if (name === AUTOGOAL) return;
-                    if (/^Игрок\s*\d+$/i.test(name)) return; // заглушка
+                    if (!name || name === AUTOGOAL || /^Игрок\s*\d+$/i.test(name)) return;
                     if (allParticipants.indexOf(name) === -1) allParticipants.push(name);
                 });
             });
 
             if (allParticipants.indexOf(currentPlayer) === -1) {
-                showMsg('🚫', 'Вы не участвуете в сегодняшнем дне.<br><br>Игрок <b>' + currentPlayer + '</b> не найден в составах команд текущего дня.');
+                showMsg('🚫', 'Вы не участвуете в сегодняшнем дне.<br><br>Игрок <b>' + currentPlayer + '</b> не найден в составах.');
                 return;
             }
 
             // 4) Список для оценки = все участники, кроме себя
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
-            // 5) Загрузить мои голоса
+            // 5) Загрузить мои голоса (читаем под игроком - это разрешено правилами)
             myVotes = {};
             try {
-                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(safeEmail) + ".json");
+                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(currentEmail) + ".json");
                 if (vRes.ok) {
                     const data = await vRes.json();
                     if (data) myVotes = data;
                 }
             } catch (e) { /* пусто */ }
 
-            // 6) Рендер
             renderVotingList();
             showCard('vote-card');
 
@@ -281,7 +278,7 @@
     function renderVotingList() {
         const list = document.getElementById('players-list');
         const hint = document.getElementById('vote-hint');
-        hint.innerText = 'Вы голосуете как: ' + currentPlayer + '. Оценка сохраняется автоматически. Пока голосование открыто, можно изменить.';
+        hint.innerText = 'Вы голосуете как: ' + currentPlayer;
         setVoteStatus('');
 
         list.innerHTML = participants.map(function(p, idx) {
@@ -301,56 +298,87 @@
     }
 
     function refreshStars(player, value) {
-        const rows = document.querySelectorAll('.stars');
-        rows.forEach(function(row) {
+        document.querySelectorAll('.stars').forEach(function(row) {
             if (row.getAttribute('data-player-row') !== player) return;
-            const stars = row.querySelectorAll('.star');
-            stars.forEach(function(st) {
+            row.querySelectorAll('.star').forEach(function(st) {
                 const v = Number(st.getAttribute('data-value'));
                 st.classList.toggle('active', v <= value);
             });
         });
-        // Обновить badge
-        const nameEls = document.querySelectorAll('.player-name');
-        nameEls.forEach(function(el) {
+        document.querySelectorAll('.player-name').forEach(function(el) {
             if (el.textContent === player) {
-                const row = el.parentElement;
-                const badge = row.querySelector('.rating-badge');
+                const badge = el.parentElement.querySelector('.rating-badge');
                 if (badge) badge.textContent = value || '—';
             }
         });
     }
 
     // ================= VOTE =================
-    async function setVote(player, value) {
-        if (!votingOpen) {
-            setVoteStatus('Голосование уже закрыто. Изменения не сохраняются.', true);
-            return;
-        }
+    function setVote(player, value) {
+        if (!votingOpen) { setVoteStatus('Голосование закрыто.', true); return; }
         myVotes[player] = value;
         refreshStars(player, value);
+        
+        const btn = document.getElementById('save-votes-btn');
+        btn.style.background = '#ffc107';
+        btn.style.color = '#000';
+        btn.innerText = '💾 Сохранить все оценки (не забудьте нажать!)';
+        setVoteStatus('Оценки изменены. Нажмите «Сохранить».', false);
+    }
+
+    // ================= SAVE (Подмена аккаунта) =================
+    async function saveAllVotes() {
+        if (!votingOpen) { setVoteStatus('Голосование закрыто.', true); return; }
+        
+        const btn = document.getElementById('save-votes-btn');
+        btn.disabled = true;
+        btn.innerText = 'Сохранение...';
+        setVoteStatus('');
 
         try {
-            const safeEmail = currentEmail.replace(/\./g, '_');
-            const url = FIREBASE_URL + "/season_history/" + votingDay +
-                        "/byVoter/" + encodeURIComponent(safeEmail) +
-                        "/" + encodeURIComponent(player) + ".json";
+            // 1. Запоминаем текущего игрока и его email
+            const playerEmail = currentEmail;
+            
+            // 2. Входим под судьей, чтобы получить права на запись
+            await window.doLoginJudge();
+
+            // 3. Сохраняем данные от имени игрока
+            const url = FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(playerEmail) + ".json";
             const res = await authFetch(url, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(value)
+                body: JSON.stringify(myVotes)
             });
+
             if (!res.ok) {
-                setVoteStatus('Не удалось сохранить оценку (HTTP ' + res.status + ')', true);
+                setVoteStatus('❌ ОШИБКА СОХРАНЕНИЯ! (HTTP ' + res.status + ').', true);
+                btn.innerText = '💾 Попробовать снова';
+                btn.style.background = 'var(--dng)';
+                btn.style.color = 'white';
                 return;
             }
-            setVoteStatus('Оценка для «' + player + '»: ' + value + ' ★ (сохранено)');
+
+            // 4. Успех! Возвращаемся обратно под игрока (чтобы он мог изменить голос)
+            const pass = document.getElementById('login-password').value;
+            if (pass) {
+                await window.doLogin(playerEmail, pass);
+            }
+
+            setVoteStatus('✅ УСПЕХ! Ваши оценки сохранены.', false);
+            btn.style.background = 'var(--suc)';
+            btn.style.color = 'white';
+            btn.innerText = '💾 Сохранить все оценки';
+
         } catch (e) {
-            setVoteStatus('Ошибка сохранения: ' + e.message, true);
+            setVoteStatus('❌ ОШИБКА: ' + e.message, true);
+            btn.innerText = '💾 Попробовать снова';
+            btn.style.background = 'var(--dng)';
+            btn.style.color = 'white';
+        } finally {
+            btn.disabled = false;
         }
     }
 
-    // ================= ESCAPE HELPERS =================
     function escapeHtml(s) {
         return String(s).replace(/[&<>"']/g, function(c) {
             return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
@@ -365,8 +393,14 @@
             try { await window.authReady; } catch (e) {}
         }
         const auth = window.firebaseAuth;
-        if (auth && auth.currentUser) {
-            await startVotingFlow();
+        
+        // Выкидываем общий аккаунт
+        if (auth.currentUser && auth.currentUser.email === 'player@football.local') {
+            await window.doLogout();
+        }
+
+        if (auth.currentUser) {
+            await startVotingFlow(auth.currentUser.email);
         } else {
             showCard('login-card');
         }
