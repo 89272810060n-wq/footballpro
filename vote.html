@@ -84,7 +84,6 @@
         <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
     </div>
 
-    <!-- ===== Экран входа (скрыт по умолчанию, показывается через JS) ===== -->
     <div class="card hidden" id="login-card">
         <h2>Вход для игрока</h2>
         <div style="background: #fff3cd; color: #8a5a00; padding: 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
@@ -98,12 +97,10 @@
         <div class="sync-info" id="login-status"></div>
     </div>
 
-    <!-- ===== Экран ожидания / ошибок ===== -->
     <div class="card hidden" id="msg-card">
         <div class="msg-big" id="msg-content"></div>
     </div>
 
-    <!-- ===== Экран голосования ===== -->
     <div class="card hidden" id="vote-card">
         <h2>Оцените игроков (1–10 звёзд)</h2>
         <div class="sync-info" id="vote-hint" style="margin-bottom:10px;"></div>
@@ -125,7 +122,6 @@
     let myVotes = {};      
     let participants = []; 
 
-    // ================= AUTH FETCH =================
     async function authFetch(url, options = {}) {
         const auth = window.firebaseAuth;
         if (!auth.currentUser) throw new Error('Нет активного пользователя');
@@ -165,7 +161,6 @@
         }
     }
 
-    // ================= LOGIN =================
     async function loginEmail() {
         const email = document.getElementById('login-email').value.trim().toLowerCase();
         const pass = document.getElementById('login-password').value;
@@ -189,23 +184,30 @@
         window.location.reload();
     }
 
-    // ================= FLOW =================
     async function startVotingFlow(email) {
         try {
             currentEmail = email;
             
-            // 1) Маппинг email -> player
-            const safeEmail = email.replace(/\./g, '_');
-            let mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(safeEmail) + ".json");
-            let playerName = mapRes.ok ? await mapRes.json() : null;
+            // 1) Ищем email в базе (игнорируя точки и подчеркивания)
+            const mapRes = await authFetch(FIREBASE_URL + "/players_map.json");
+            const playersMap = mapRes.ok ? await mapRes.json() : null;
             
-            if (!playerName) {
-                mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(email) + ".json");
-                playerName = mapRes.ok ? await mapRes.json() : null;
+            let playerName = null;
+            if (playersMap) {
+                const searchKey1 = email.toLowerCase();                // 1@f.ru
+                const searchKey2 = email.replace(/\./g, '_').toLowerCase(); // 1@f_ru
+                
+                for (const key in playersMap) {
+                    const k = key.toLowerCase();
+                    if (k === searchKey1 || k === searchKey2) {
+                        playerName = playersMap[key];
+                        break;
+                    }
+                }
             }
 
             if (!playerName) {
-                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к админу, чтобы он добавил ваш email.');
+                showMsg('❌', 'Ваш email (<b>' + email + '</b>) не привязан к игроку.<br><br>Обратитесь к админу, чтобы он добавил вашу почту.');
                 return;
             }
             currentPlayer = playerName;
@@ -249,7 +251,7 @@
                 return;
             }
 
-            // 4) Список для оценки = все участники, кроме себя
+            // 4) Список для оценки
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
             // 5) Загрузить мои голоса
@@ -270,7 +272,6 @@
         }
     }
 
-    // ================= RENDER =================
     function renderVotingList() {
         const list = document.getElementById('players-list');
         const hint = document.getElementById('vote-hint');
@@ -309,7 +310,6 @@
         });
     }
 
-    // ================= VOTE =================
     function setVote(player, value) {
         if (!votingOpen) { setVoteStatus('Голосование закрыто.', true); return; }
         myVotes[player] = value;
@@ -322,7 +322,6 @@
         setVoteStatus('Оценки изменены. Нажмите «Сохранить».', false);
     }
 
-    // ================= SAVE =================
     async function saveAllVotes() {
         if (!votingOpen) { setVoteStatus('Голосование закрыто.', true); return; }
         
@@ -334,7 +333,6 @@
         try {
             const playerEmail = currentEmail;
             
-            // Входим под судьей, чтобы получить права на запись
             await window.doLoginJudge();
 
             const url = FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(playerEmail) + ".json";
@@ -352,7 +350,6 @@
                 return;
             }
 
-            // Возвращаемся под игрока (чтобы если он захочет изменить, не пришлось вводить пароль)
             const pass = document.getElementById('login-password').value;
             if (pass) {
                 await window.doLogin(playerEmail, pass);
@@ -381,27 +378,21 @@
     function escapeAttr(s) { return escapeHtml(s); }
     function escapeJs(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
 
-    // ================= START (ГАРАНТИРОВАННЫЙ) =================
-    // Ждём полной загрузки страницы, чтобы все элементы точно были на месте
     window.addEventListener('load', function() {
         setTimeout(async function() {
             const auth = window.firebaseAuth;
             
-            // Если зашли под общим аккаунтом - выходим
             if (auth && auth.currentUser && auth.currentUser.email === 'player@football.local') {
                 await window.doLogout();
             }
 
-            // Ждем завершения выхода и показываем форму
             setTimeout(function() {
                 if (auth && auth.currentUser && auth.currentUser.email !== 'player@football.local') {
                     startVotingFlow(auth.currentUser.email);
                 } else {
-                    // Всегда показываем форму, если не авторизованы
                     showCard('login-card');
                 }
-            }, 500); // Даем Firebase 0.5 сек, чтобы обновить статус
-
+            }, 500);
         }, 100);
     });
 </script>
