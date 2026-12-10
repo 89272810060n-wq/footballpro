@@ -194,11 +194,20 @@
 
             document.getElementById('logout-btn').style.display = 'inline-block';
 
-            // 1) Маппинг email -> player
-            const mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(currentEmail) + ".json");
-            const playerName = mapRes.ok ? await mapRes.json() : null;
+            // 1) Маппинг email -> player. 
+            // Заменяем точки на подчеркивания, т.к. Firebase не любит точки в ключах.
+            const safeEmail = currentEmail.replace(/\./g, '_');
+            let mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(safeEmail) + ".json");
+            let playerName = mapRes.ok ? await mapRes.json() : null;
+
+            // Если не нашли с подчеркиванием, пробуем с точкой (вдруг импортировали как-то иначе)
             if (!playerName) {
-                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к администратору: в <b>players_map</b> нет записи для <b>' + currentEmail + '</b>.');
+                mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(currentEmail) + ".json");
+                playerName = mapRes.ok ? await mapRes.json() : null;
+            }
+
+            if (!playerName) {
+                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к администратору: в <b>players_map</b> нет записи для <b>' + currentEmail + '</b>.<br><br><i>Ожидаемый ключ: ' + safeEmail + '</i>');
                 return;
             }
             currentPlayer = playerName;
@@ -252,7 +261,7 @@
             // 5) Загрузить мои голоса
             myVotes = {};
             try {
-                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(currentEmail) + ".json");
+                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(safeEmail) + ".json");
                 if (vRes.ok) {
                     const data = await vRes.json();
                     if (data) myVotes = data;
@@ -322,8 +331,9 @@
         refreshStars(player, value);
 
         try {
+            const safeEmail = currentEmail.replace(/\./g, '_');
             const url = FIREBASE_URL + "/season_history/" + votingDay +
-                        "/byVoter/" + encodeURIComponent(currentEmail) +
+                        "/byVoter/" + encodeURIComponent(safeEmail) +
                         "/" + encodeURIComponent(player) + ".json";
             const res = await authFetch(url, {
                 method: 'PUT',
@@ -356,7 +366,6 @@
         }
         const auth = window.firebaseAuth;
         if (auth && auth.currentUser) {
-            // Уже вошли — сразу в поток
             await startVotingFlow();
         } else {
             showCard('login-card');
