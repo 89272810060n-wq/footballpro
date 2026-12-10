@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Голосование за игроков дня</title>
+
+    <!-- ================= Firebase Auth (модуль) ================= -->
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
+      import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-auth.js";
+
+      const firebaseConfig = {
+          apiKey: "AIzaSyDsJEoG3rtbOla81Ni7CStVeOYhKdK5qNw",
+          authDomain: "football-7ea89.firebaseapp.com",
+          databaseURL: "https://football-7ea89-default-rtdb.europe-west1.firebasedatabase.app",
+          projectId: "football-7ea89",
+          storageBucket: "football-7ea89.firebasestorage.app",
+          messagingSenderId: "300547147896",
+          appId: "1:300547147896:web:1f05e11a83314c8af3058d"
+        };
+
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      window.firebaseAuth = auth;
+
+      window.authReady = new Promise((resolve) => {
+        onAuthStateChanged(auth, (user) => {
+          if (user) resolve(user);
+        });
+      });
+
+      window.doLogin = function(email, password) {
+        return signInWithEmailAndPassword(auth, email, password);
+      };
+      window.doLogout = function() {
+        return signOut(auth);
+      };
+    </script>
+
+    <style>
+        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; --gold: #ffc107; }
+        body { font-family: -apple-system, sans-serif; margin: 10px; background: #f0f2f5; padding-bottom: 30px; }
+        .card { background: white; padding: 15px; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .flex-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 8px; }
+        h1 { font-size: 20px; margin: 0; color: var(--drk); }
+        h2 { font-size: 16px; margin: 0 0 10px 0; color: #555; }
+        .btn-main { width: 100%; padding: 14px; font-size: 16px; background: var(--suc); color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 5px; }
+        .btn-main:active { background: #1e7e34; }
+        .btn-main:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-secondary { padding: 10px 16px; background: #fff; color: var(--prm); border: 1px solid var(--prm); border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; }
+        .btn-secondary:hover { background: #eaf3ff; }
+        .sync-info { font-size: 13px; color: #666; margin-top: 8px; text-align: center; font-style: italic; }
+        .status-ok { color: var(--suc); }
+        .status-err { color: var(--dng); }
+
+        input[type="email"], input[type="password"] {
+            padding: 10px; border: 1px solid #ccc; border-radius: 6px;
+            font-size: 14px; box-sizing: border-box; width: 100%; margin-bottom: 8px;
+        }
+        label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
+
+        .player-row {
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 10px; padding: 10px 12px; border: 1px solid #eee; border-radius: 8px;
+            margin-bottom: 8px; background: #fafbfc; flex-wrap: wrap;
+        }
+        .player-name { font-weight: bold; color: var(--drk); font-size: 15px; flex: 1; min-width: 120px; }
+        .stars { display: flex; gap: 2px; }
+        .star {
+            font-size: 24px; cursor: pointer; color: #ddd; user-select: none;
+            transition: color 0.1s;
+        }
+        .star.active { color: var(--gold); }
+        .star:hover { color: #ffdb6e; }
+        .stars.disabled .star { cursor: not-allowed; }
+        .rating-badge { font-size: 13px; color: #666; min-width: 40px; text-align: right; font-weight: bold; }
+
+        .msg-big { text-align: center; padding: 30px 15px; font-size: 15px; color: #555; }
+        .msg-big .icon { font-size: 40px; display: block; margin-bottom: 10px; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div class="flex-hdr">
+        <h1>🗳 Голосование за игроков дня</h1>
+        <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
+    </div>
+
+    <!-- ===== Экран входа ===== -->
+    <div class="card" id="login-card">
+        <h2>Вход</h2>
+        <label>Email</label>
+        <input type="email" id="login-email" placeholder="ivan@football.local" autocomplete="username">
+        <label>Пароль</label>
+        <input type="password" id="login-password" placeholder="••••••" autocomplete="current-password">
+        <button class="btn-main" onclick="login()">Войти</button>
+        <div class="sync-info" id="login-status"></div>
+    </div>
+
+    <!-- ===== Экран ожидания / ошибок ===== -->
+    <div class="card hidden" id="msg-card">
+        <div class="msg-big" id="msg-content"></div>
+    </div>
+
+    <!-- ===== Экран голосования ===== -->
+    <div class="card hidden" id="vote-card">
+        <h2>Оцените игроков (1–10 звёзд)</h2>
+        <div class="sync-info" id="vote-hint" style="margin-bottom:10px;"></div>
+        <div id="players-list"></div>
+        <div class="sync-info" id="vote-status"></div>
+    </div>
+
+<script>
+    const FIREBASE_URL = "https://football-7ea89-default-rtdb.europe-west1.firebasedatabase.app";
+    const AUTOGOAL = "Автогол";
+    const MAX_STARS = 10;
+
+    let currentEmail = null;
+    let currentPlayer = null;
+    let votingDay = null;
+    let votingOpen = false;
+    let myVotes = {};      // player -> 1..10
+    let participants = []; // список имён для оценки
+
+    // ================= AUTH FETCH =================
+    async function authFetch(url, options = {}) {
+        const auth = window.firebaseAuth;
+        if (!auth) throw new Error('Firebase Auth не инициализирован');
+        if (!auth.currentUser && window.authReady) {
+            try { await window.authReady; } catch (e) {}
+        }
+        if (!auth.currentUser) throw new Error('Нет активного пользователя');
+        const token = await auth.currentUser.getIdToken();
+        const sep = url.includes('?') ? '&' : '?';
+        return fetch(`${url}${sep}auth=${token}`, options);
+    }
+
+    // ================= UI helpers =================
+    function showCard(id) {
+        ['login-card', 'msg-card', 'vote-card'].forEach(function(c) {
+            document.getElementById(c).classList.add('hidden');
+        });
+        document.getElementById(id).classList.remove('hidden');
+    }
+
+    function showMsg(icon, text) {
+        document.getElementById('msg-content').innerHTML =
+            '<span class="icon">' + icon + '</span>' + text;
+        showCard('msg-card');
+    }
+
+    function setLoginStatus(text, isErr) {
+        const el = document.getElementById('login-status');
+        el.className = 'sync-info' + (isErr ? ' status-err' : '');
+        el.innerText = text;
+    }
+
+    function setVoteStatus(text, isErr) {
+        const el = document.getElementById('vote-status');
+        el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
+        el.innerText = text;
+    }
+
+    // ================= LOGIN =================
+    async function login() {
+        const email = document.getElementById('login-email').value.trim().toLowerCase();
+        const pass = document.getElementById('login-password').value;
+        if (!email || !pass) { setLoginStatus('Введите email и пароль', true); return; }
+        setLoginStatus('Вход...');
+        try {
+            await window.doLogin(email, pass);
+            await startVotingFlow();
+        } catch (e) {
+            setLoginStatus('Ошибка входа: ' + (e.message || e.code || 'неверные данные'), true);
+        }
+    }
+
+    async function logout() {
+        try { await window.doLogout(); } catch (e) {}
+        currentEmail = null; currentPlayer = null; votingDay = null; votingOpen = false;
+        myVotes = {}; participants = [];
+        document.getElementById('logout-btn').style.display = 'none';
+        showCard('login-card');
+    }
+
+    // ================= FLOW =================
+    async function startVotingFlow() {
+        try {
+            const auth = window.firebaseAuth;
+            currentEmail = (auth.currentUser.email || '').toLowerCase();
+            if (!currentEmail) { showMsg('❌', 'Не удалось определить email.'); return; }
+
+            document.getElementById('logout-btn').style.display = 'inline-block';
+
+            // 1) Маппинг email -> player
+            const mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(currentEmail) + ".json");
+            const playerName = mapRes.ok ? await mapRes.json() : null;
+            if (!playerName) {
+                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к администратору: в <b>players_map</b> нет записи для <b>' + currentEmail + '</b>.');
+                return;
+            }
+            currentPlayer = playerName;
+
+            // 2) Данные турнира
+            const tRes = await authFetch(FIREBASE_URL + "/tournament.json");
+            const tournament = tRes.ok ? await tRes.json() : null;
+            if (!tournament) { showMsg('❌', 'Не удалось прочитать турнир.'); return; }
+
+            votingOpen = !!tournament.votingOpen;
+            votingDay = tournament.votingDay || null;
+
+            if (!votingOpen) {
+                showMsg('⏳', 'Голосование ещё не началось.<br><br>Судья должен нажать «Начать голосование» в турнирном приложении.');
+                return;
+            }
+            if (!votingDay) {
+                showMsg('❌', 'Не указан день голосования. Обратитесь к администратору.');
+                return;
+            }
+
+            // 3) Участники дня
+            const games = tournament.games ? Object.values(tournament.games) : [];
+            if (!games.length) {
+                showMsg('❌', 'В текущем турнире нет матчей.');
+                return;
+            }
+            const dayTeams = new Set();
+            games.forEach(function(g) { dayTeams.add(g.t1); dayTeams.add(g.t2); });
+
+            const teamPlayers = tournament.teamPlayers || {};
+            const allParticipants = [];
+            dayTeams.forEach(function(t) {
+                (teamPlayers[t] || []).forEach(function(p) {
+                    const name = (p || '').trim();
+                    if (!name) return;
+                    if (name === AUTOGOAL) return;
+                    if (/^Игрок\s*\d+$/i.test(name)) return; // заглушка
+                    if (allParticipants.indexOf(name) === -1) allParticipants.push(name);
+                });
+            });
+
+            if (allParticipants.indexOf(currentPlayer) === -1) {
+                showMsg('🚫', 'Вы не участвуете в сегодняшнем дне.<br><br>Игрок <b>' + currentPlayer + '</b> не найден в составах команд текущего дня.');
+                return;
+            }
+
+            // 4) Список для оценки = все участники, кроме себя
+            participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
+
+            // 5) Загрузить мои голоса
+            myVotes = {};
+            try {
+                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(currentEmail) + ".json");
+                if (vRes.ok) {
+                    const data = await vRes.json();
+                    if (data) myVotes = data;
+                }
+            } catch (e) { /* пусто */ }
+
+            // 6) Рендер
+            renderVotingList();
+            showCard('vote-card');
+
+        } catch (e) {
+            showMsg('❌', 'Ошибка: ' + e.message);
+        }
+    }
+
+    // ================= RENDER =================
+    function renderVotingList() {
+        const list = document.getElementById('players-list');
+        const hint = document.getElementById('vote-hint');
+        hint.innerText = 'Вы голосуете как: ' + currentPlayer + '. Оценка сохраняется автоматически. Пока голосование открыто, можно изменить.';
+        setVoteStatus('');
+
+        list.innerHTML = participants.map(function(p, idx) {
+            const current = myVotes[p] || 0;
+            let starsHtml = '';
+            for (let s = 1; s <= MAX_STARS; s++) {
+                starsHtml += '<span class="star' + (s <= current ? ' active' : '') + '" ' +
+                    'data-player="' + escapeAttr(p) + '" data-value="' + s + '" ' +
+                    'onclick="setVote(\'' + escapeJs(p) + '\', ' + s + ')">★</span>';
+            }
+            return '<div class="player-row">' +
+                '<div class="player-name">' + escapeHtml(p) + '</div>' +
+                '<div class="stars" data-player-row="' + escapeAttr(p) + '">' + starsHtml + '</div>' +
+                '<div class="rating-badge" id="badge-' + idx + '">' + (current || '—') + '</div>' +
+            '</div>';
+        }).join('');
+    }
+
+    function refreshStars(player, value) {
+        const rows = document.querySelectorAll('.stars');
+        rows.forEach(function(row) {
+            if (row.getAttribute('data-player-row') !== player) return;
+            const stars = row.querySelectorAll('.star');
+            stars.forEach(function(st) {
+                const v = Number(st.getAttribute('data-value'));
+                st.classList.toggle('active', v <= value);
+            });
+        });
+        // Обновить badge
+        const nameEls = document.querySelectorAll('.player-name');
+        nameEls.forEach(function(el) {
+            if (el.textContent === player) {
+                const row = el.parentElement;
+                const badge = row.querySelector('.rating-badge');
+                if (badge) badge.textContent = value || '—';
+            }
+        });
+    }
+
+    // ================= VOTE =================
+    async function setVote(player, value) {
+        if (!votingOpen) {
+            setVoteStatus('Голосование уже закрыто. Изменения не сохраняются.', true);
+            return;
+        }
+        myVotes[player] = value;
+        refreshStars(player, value);
+
+        try {
+            const url = FIREBASE_URL + "/season_history/" + votingDay +
+                        "/byVoter/" + encodeURIComponent(currentEmail) +
+                        "/" + encodeURIComponent(player) + ".json";
+            const res = await authFetch(url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(value)
+            });
+            if (!res.ok) {
+                setVoteStatus('Не удалось сохранить оценку (HTTP ' + res.status + ')', true);
+                return;
+            }
+            setVoteStatus('Оценка для «' + player + '»: ' + value + ' ★ (сохранено)');
+        } catch (e) {
+            setVoteStatus('Ошибка сохранения: ' + e.message, true);
+        }
+    }
+
+    // ================= ESCAPE HELPERS =================
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function(c) {
+            return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
+        });
+    }
+    function escapeAttr(s) { return escapeHtml(s); }
+    function escapeJs(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+
+    // ================= START =================
+    window.onload = async function() {
+        if (window.authReady) {
+            try { await window.authReady; } catch (e) {}
+        }
+        const auth = window.firebaseAuth;
+        if (auth && auth.currentUser) {
+            // Уже вошли — сразу в поток
+            await startVotingFlow();
+        } else {
+            showCard('login-card');
+        }
+    };
+</script>
+</body>
+</html>
