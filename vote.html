@@ -45,8 +45,10 @@
         .btn-main { width: 100%; padding: 14px; font-size: 16px; background: var(--suc); color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 15px; }
         .btn-main:active { background: #1e7e34; }
         .btn-main:disabled { background: #ccc; cursor: not-allowed; }
-        .btn-secondary { padding: 10px 16px; background: #fff; color: var(--prm); border: 1px solid var(--prm); border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; }
+        .btn-secondary { padding: 10px 16px; background: #fff; color: var(--prm); border: 1px solid var(--prm); border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; text-decoration: none; display: inline-block; }
         .btn-secondary:hover { background: #eaf3ff; }
+        .btn-nav { background: #e9ecef; color: var(--drk); border: none; }
+        .btn-nav:hover { background: #dee2e6; }
         .sync-info { font-size: 13px; color: #666; margin-top: 8px; text-align: center; font-style: italic; }
         .status-ok { color: var(--suc); font-weight: bold; }
         .status-err { color: var(--dng); font-weight: bold; }
@@ -81,7 +83,11 @@
 
     <div class="flex-hdr">
         <h1>🗳 Голосование за игроков</h1>
-        <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <a href="https://89272810060n-wq.github.io/footballpro/" class="btn-secondary btn-nav">← На турнир</a>
+            <a href="https://89272810060n-wq.github.io/footballseason/" class="btn-secondary btn-nav">🏆 Рейтинг сезона</a>
+            <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none; border-color:var(--dng); color:var(--dng);">Выйти</button>
+        </div>
     </div>
 
     <!-- ===== Экран входа ===== -->
@@ -191,14 +197,14 @@
         try {
             currentEmail = email;
             
-            // 1) Ищем email в базе (игнорируя точки и подчеркивания)
+            // 1) Ищем email в базе
             const mapRes = await authFetch(FIREBASE_URL + "/players_map.json");
             const playersMap = mapRes.ok ? await mapRes.json() : null;
             
             let playerName = null;
             if (playersMap) {
-                const searchKey1 = email.toLowerCase();                // 1@f.ru
-                const searchKey2 = email.replace(/\./g, '_').toLowerCase(); // 1@f_ru
+                const searchKey1 = email.toLowerCase();
+                const searchKey2 = email.replace(/\./g, '_').toLowerCase();
                 
                 for (const key in playersMap) {
                     const k = key.toLowerCase();
@@ -254,10 +260,10 @@
                 return;
             }
 
-            // 4) Список для оценки = все участники, кроме себя
+            // 4) Список для оценки
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
-            // 5) Загрузить мои голоса (из новой ветки /votes/)
+            // 5) Загрузить мои голоса
             myVotes = {};
             try {
                 const safeVoterId = email.replace(/[\.@#\$\[\]]/g, '_');
@@ -341,8 +347,6 @@
             await window.doLoginJudge();
 
             const safeVoterId = playerEmail.replace(/[\.@#\$\[\]]/g, '_');
-            
-            // Сохраняем в отдельную ветку votes
             const url = FIREBASE_URL + "/votes/" + votingDay + "/" + encodeURIComponent(safeVoterId) + ".json";
             
             const res = await authFetch(url, {
@@ -361,7 +365,7 @@
                 return;
             }
 
-            // Возвращаемся под игрока (чтобы если он захочет изменить, не пришлось вводить пароль)
+            // Возвращаемся под игрока
             const pass = document.getElementById('login-password').value;
             if (pass) {
                 await window.doLogin(playerEmail, pass);
