@@ -193,6 +193,83 @@
         window.location.reload();
     }
 
+    // Вспомогательная функция для расчета дефолтных оценок
+    function calculateDefaults(tournament) {
+        const games = tournament.games ? Object.values(tournament.games) : [];
+        const teams = tournament.teams || [];
+        const teamPlayers = tournament.teamPlayers || {};
+
+        // 1. Очки команд
+        let dayPts = {};
+        teams.forEach(t => dayPts[t] = 0);
+        games.forEach(g => {
+            if (dayPts[g.t1] === undefined) dayPts[g.t1] = 0;
+            if (dayPts[g.t2] === undefined) dayPts[g.t2] = 0;
+            if (g.s1 > g.s2) dayPts[g.t1] += 3;
+            else if (g.s1 < g.s2) dayPts[g.t2] += 3;
+            else { dayPts[g.t1] += 1; dayPts[g.t2] += 1; }
+        });
+
+        // 2. Голы игроков
+        let teamStats = {};
+        teams.forEach(t => teamStats[t] = { pts: dayPts[t] || 0, goalScorers: {} });
+        games.forEach(g => {
+            if (g.scorers1) g.scorers1.forEach(p => {
+                if (teamStats[g.t1]) teamStats[g.t1].goalScorers[p] = (teamStats[g.t1].goalScorers[p] || 0) + 1;
+            });
+            if (g.scorers2) g.scorers2.forEach(p => {
+                if (teamStats[g.t2]) teamStats[g.t2].goalScorers[p] = (teamStats[g.t2].goalScorers[p] || 0) + 1;
+            });
+        });
+
+        // 3. Места команд
+        let sortedTeams = [...teams].sort((a, b) => teamStats[b].pts - teamStats[a].pts);
+        let baseRatings = {};
+        if (sortedTeams.length >= 3) {
+            baseRatings[sortedTeams[0]] = 8;
+            let diff12 = teamStats[sortedTeams[0]].pts - teamStats[sortedTeams[1]].pts;
+            baseRatings[sortedTeams[1]] = (diff12 <= 4) ? 6 : 5;
+            let diff23 = teamStats[sortedTeams[1]].pts - teamStats[sortedTeams[2]].pts;
+            baseRatings[sortedTeams[2]] = (diff23 <= 4) ? 4 : 3;
+        }
+
+        // 4. Итоговые дефолты
+        let defaults = {};
+        teams.forEach(t => {
+            let players = teamPlayers[t] || [];
+            let base = baseRatings[t] || 5;
+            
+            let scorers = teamStats[t].goalScorers;
+            let maxGoals = 0;
+            let secondMaxGoals = 0;
+            
+            Object.values(scorers).forEach(g => {
+                if (g > maxGoals) { secondMaxGoals = maxGoals; maxGoals = g; }
+                else if (g > secondMaxGoals && g < maxGoals) { secondMaxGoals = g; }
+            });
+            let maxCount = Object.values(scorers).filter(g => g === maxGoals).length;
+            if (maxCount > 1) secondMaxGoals = maxGoals;
+
+            players.forEach(p => {
+                let name = p.trim();
+                if (!name || name === AUTOGOAL || /^Игрок\s*\d+$/i.test(name)) return;
+                
+                let defaultScore = base;
+                let playerGoals = scorers[name] || 0;
+                
+                if (playerGoals > 0) {
+                    if (playerGoals === maxGoals) defaultScore += 2;
+                    else if (playerGoals === secondMaxGoals && maxCount === 1) defaultScore += 1;
+                }
+                // Ограничиваем максимум 10 звездами
+                if (defaultScore > 10) defaultScore = 10;
+                defaults[name] = defaultScore;
+            });
+        });
+
+        return defaults;
+    }
+
     async function startVotingFlow(email) {
         try {
             currentEmail = email;
@@ -263,16 +340,28 @@
             // 4) Список для оценки
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
-            // 5) Загрузить мои голоса
+            // 5) Загрузить мои голоса ИЛИ выставить дефолты
             myVotes = {};
+            let alreadyVoted = false;
             try {
                 const safeVoterId = email.replace(/[\.@#\$\[\]]/g, '_');
                 const vRes = await authFetch(FIREBASE_URL + "/votes/" + votingDay + "/" + encodeURIComponent(safeVoterId) + ".json");
                 if (vRes.ok) {
                     const data = await vRes.json();
-                    if (data) myVotes = data;
+                    if (data && Object.keys(data).length > 0) {
+                        myVotes = data;
+                        alreadyVoted = true;
+                    }
                 }
             } catch (e) { /* пусто */ }
+
+            // Если еще не голосовал, заполняем дефолтами
+            if (!alreadyVoted) {
+                const defaults = calculateDefaults(tournament);
+                participants.forEach(p => {
+                    myVotes[p] = defaults[p] || 5;
+                });
+            }
 
             renderVotingList();
             showCard('vote-card');
