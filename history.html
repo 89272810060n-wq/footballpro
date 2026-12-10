@@ -37,7 +37,7 @@
     </script>
 
     <style>
-        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; }
+        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; --gold: #ffc107; }
         body { font-family: -apple-system, sans-serif; margin: 10px; background: #f0f2f5; padding-bottom: 30px; }
         .card { background: white; padding: 15px; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
         .flex-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 8px; }
@@ -93,10 +93,14 @@
         .roster-view-team { background: #f8f9fa; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
         .roster-view-team h3 { margin: 0 0 6px 0; font-size: 15px; color: var(--drk); display: flex; justify-content: space-between; align-items: center; }
         .roster-view-rating { font-size: 12px; color: var(--prm); background: #e7f1ff; padding: 2px 8px; border-radius: 10px; font-weight: bold; }
+        
         .roster-view-player { font-size: 14px; padding: 4px 0; border-bottom: 1px dashed #e0e0e0; display: flex; justify-content: space-between; }
         .roster-view-player:last-child { border-bottom: none; }
         .roster-view-player.empty { color: #bbb; font-style: italic; }
-        .roster-view-avg { color: #666; font-size: 12px; }
+        
+        .roster-player-name { flex: 1; }
+        .roster-player-avg { color: #666; font-size: 12px; margin-right: 10px; }
+        .roster-player-score { font-weight: bold; color: var(--gold); font-size: 14px; min-width: 30px; text-align: right; }
 
         .scorers-group-1 { background: #ffe0e0; }
         .scorers-group-2 { background: #e0ffe2; }
@@ -262,11 +266,13 @@
             document.getElementById('day-banner-text').innerText = '📖 День: ' + dateStr;
 
             const snap = item.snapshot;
+            const ratings = item.ratings || {}; // Оценки (если есть)
+
             renderResultsTable(snap.teams || [], snap.teamRatings || {}, snap.games || []);
             drawCharts(snap.teams || [], snap.games || [], snap.teamRatings || {});
             renderMatchHistory(snap.games || []);
             renderScorers(snap.games || []);
-            renderRosterViewer(snap.teams || [], snap.teamPlayers || {}, snap.teamRatings || {});
+            renderRosterViewer(snap.teams || [], snap.teamPlayers || {}, snap.teamRatings || {}, ratings);
 
             window.scrollTo({ top: 0, behavior: 'smooth' });
         } catch (e) {
@@ -370,22 +376,37 @@
         }).join('');
     }
 
-    // ================= СОСТАВЫ (сила на тот день) =================
-    function renderRosterViewer(teams, teamPlayers, teamRatings) {
+    // ================= СОСТАВЫ (сила на тот день + оценки) =================
+    function renderRosterViewer(teams, teamPlayers, teamRatings, ratings) {
         const c = document.getElementById('roster-viewer-container');
         if (!c) return;
         if (!teams.length) { c.innerHTML = '<div style="color:#888; text-align:center; padding:12px; font-style:italic;">Составы не заданы</div>'; return; }
+        
         c.innerHTML = teams.map(function(t) {
             const players = (teamPlayers[t] || []).filter(function(p) { return p !== AUTOGOAL; });
             const teamRating = teamRatings[t];
+            
             const playersHtml = players.length
                 ? players.map(function(p) {
-                    return '<div class="roster-view-player"><span>' + p + '</span></div>';
+                    let scoreHtml = '';
+                    // Если для этого игрока есть оценка в архиве
+                    if (ratings && ratings[p] !== undefined) {
+                        const val = Number(ratings[p]).toFixed(2);
+                        scoreHtml = '<span class="roster-player-score">' + val + ' ★</span>';
+                    } else {
+                        scoreHtml = '<span class="roster-player-score" style="color:#ccc;">—</span>';
+                    }
+                    return '<div class="roster-view-player">' +
+                               '<span class="roster-player-name">' + p + '</span>' +
+                               scoreHtml +
+                           '</div>';
                 }).join('')
                 : '<div class="roster-view-player empty">Состав не задан</div>';
+                
             const ratingBadge = (teamRating !== undefined && teamRating !== null)
                 ? '<span class="roster-view-rating">Σ ' + Number(teamRating).toFixed(2) + '</span>'
                 : '<span class="roster-view-rating">Σ —</span>';
+                
             return '<div class="roster-view-team"><h3>' + t + ' ' + ratingBadge + '</h3>' + playersHtml + '</div>';
         }).join('');
     }
@@ -543,14 +564,12 @@
     }
 
     window.addEventListener('resize', function() {
-        // перерисовка графиков при ресайзе, если открыт день
         if (document.getElementById('day-view').classList.contains('visible')) {
             const day = window._lastDay;
             if (day) drawCharts(day.teams || [], day.games || [], day.teamRatings || {});
         }
     });
 
-    // Сохраняем последний открытый день для ресайза
     const _origViewDay = viewDay;
     window.viewDay = async function(key) {
         await _origViewDay(key);
