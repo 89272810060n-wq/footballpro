@@ -84,6 +84,7 @@
         <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
     </div>
 
+    <!-- ===== Экран входа ===== -->
     <div class="card hidden" id="login-card">
         <h2>Вход для игрока</h2>
         <div style="background: #fff3cd; color: #8a5a00; padding: 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
@@ -97,10 +98,12 @@
         <div class="sync-info" id="login-status"></div>
     </div>
 
+    <!-- ===== Экран ожидания / ошибок ===== -->
     <div class="card hidden" id="msg-card">
         <div class="msg-big" id="msg-content"></div>
     </div>
 
+    <!-- ===== Экран голосования ===== -->
     <div class="card hidden" id="vote-card">
         <h2>Оцените игроков (1–10 звёзд)</h2>
         <div class="sync-info" id="vote-hint" style="margin-bottom:10px;"></div>
@@ -251,13 +254,14 @@
                 return;
             }
 
-            // 4) Список для оценки
+            // 4) Список для оценки = все участники, кроме себя
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
-            // 5) Загрузить мои голоса
+            // 5) Загрузить мои голоса (из новой ветки /votes/)
             myVotes = {};
             try {
-                const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(currentEmail) + ".json");
+                const safeVoterId = email.replace(/[\.@#\$\[\]]/g, '_');
+                const vRes = await authFetch(FIREBASE_URL + "/votes/" + votingDay + "/" + encodeURIComponent(safeVoterId) + ".json");
                 if (vRes.ok) {
                     const data = await vRes.json();
                     if (data) myVotes = data;
@@ -333,9 +337,14 @@
         try {
             const playerEmail = currentEmail;
             
+            // Входим под судьей, чтобы получить права на запись
             await window.doLoginJudge();
 
-            const url = FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(playerEmail) + ".json";
+            const safeVoterId = playerEmail.replace(/[\.@#\$\[\]]/g, '_');
+            
+            // Сохраняем в отдельную ветку votes
+            const url = FIREBASE_URL + "/votes/" + votingDay + "/" + encodeURIComponent(safeVoterId) + ".json";
+            
             const res = await authFetch(url, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
@@ -343,13 +352,16 @@
             });
 
             if (!res.ok) {
-                setVoteStatus('❌ ОШИБКА СОХРАНЕНИЯ! (HTTP ' + res.status + ').', true);
+                let errText = '';
+                try { errText = await res.text(); } catch(e) {}
+                setVoteStatus('❌ ОШИБКА! (HTTP ' + res.status + '). ' + errText, true);
                 btn.innerText = '💾 Попробовать снова';
                 btn.style.background = 'var(--dng)';
                 btn.style.color = 'white';
                 return;
             }
 
+            // Возвращаемся под игрока (чтобы если он захочет изменить, не пришлось вводить пароль)
             const pass = document.getElementById('login-password').value;
             if (pass) {
                 await window.doLogin(playerEmail, pass);
