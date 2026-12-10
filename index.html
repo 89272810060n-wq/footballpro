@@ -24,27 +24,23 @@
       const auth = getAuth(app);
       window.firebaseAuth = auth;
 
-      // Промис, который резолвится, когда пользователь вошёл.
-      // Нужен, чтобы authFetch не падал до завершения первого входа.
       window.authReady = new Promise((resolve) => {
         onAuthStateChanged(auth, (user) => {
           if (user) resolve(user);
         });
       });
 
-      // Автовход как «игрок» (только чтение)
       signInWithEmailAndPassword(auth, 'player@football.local', 'player123')
         .then(() => console.log('Вход как игрок выполнен'))
         .catch(err => console.error('Ошибка входа игрока:', err));
 
-      // Переключение на «судью» (чтение + запись)
       window.loginAsJudge = function() {
         return signInWithEmailAndPassword(auth, 'judge@football.local', 'judge123');
       };
     </script>
 
     <style>
-        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; }
+        :root { --prm: #007bff; --suc: #28a745; --dng: #dc3545; --drk: #343a40; --pur: #6f42c1; }
         body { font-family: -apple-system, sans-serif; margin: 10px; background: #f0f2f5; padding-bottom: 95px; }
         .card { background: white; padding: 15px; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
         .flex-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px; }
@@ -252,6 +248,16 @@
         </div>
     </div>
 
+    <!-- Кнопка для перехода к голосованию (появляется при открытом голосовании) -->
+    <div class="card" id="vote-btn-container" style="display:none; text-align:center; border: 2px solid var(--pur);">
+        <h2>🗳 Голосование за игроков дня</h2>
+        <p style="font-size:13px; color:#666; margin-bottom:10px;">Оцените игру своих товарищей по турнирному дню!</p>
+        <a href="https://89272810060n-wq.github.io/footballpro/vote.html" 
+           style="display:inline-block; padding:14px 24px; background:#6f42c1; color:white; text-decoration:none; border-radius:8px; font-weight:bold; font-size:16px;">
+           Перейти к голосованию →
+        </a>
+    </div>
+
     <div class="card" id="roster-viewer-card" style="display: none; border: 2px solid var(--drk);">
         <h2>👁 Составы команд</h2>
         <div id="roster-viewer-container">Загрузка...</div>
@@ -356,7 +362,18 @@
         </table>
     </div>
 
-        <div class="card" style="text-align:center;">
+    <!-- Панель управления голосованием (для судьи) -->
+    <div class="card judge-only" id="voting-admin-panel" style="border: 2px dashed #ffc107;">
+        <h2>🗳 Управление голосованием</h2>
+        <p style="font-size:13px; color:#666; margin-bottom:10px;">
+            Откройте голосование, чтобы игроки могли зайти на страницу <b>vote.html</b> и поставить оценки.
+        </p>
+        <div id="voting-status" class="sync-info" style="margin-bottom:10px;">Статус: Голосование закрыто</div>
+        <button class="btn-main" id="btn-open-voting" onclick="openVoting()" style="background: var(--suc);">🟢 Начать голосование</button>
+        <button class="btn-main" id="btn-close-voting" onclick="closeVoting()" style="background: var(--dng); display:none; margin-top:10px;">🔴 Завершить голосование</button>
+    </div>
+
+    <div class="card" style="text-align:center;">
         <h2>Навигация</h2>
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:8px;">
             <a href="https://89272810060n-wq.github.io/footballpro/history.html"
@@ -475,6 +492,7 @@
             buildSelects(true);
             refresh();
             renderRosterViewer();
+            updateVotingUI();
         } catch (err) {
             alert("Не удалось войти как судья: " + err.message);
         }
@@ -1127,8 +1145,9 @@
         if (!document.body.classList.contains('is-judge')) return;
         var cleanGames = games.filter(function(g) { return g !== null && g !== undefined; });
         try {
+            // ВАЖНО: используем PATCH, чтобы не затереть флаги votingOpen и votingDay
             const r = await authFetch(FIREBASE_URL + "/tournament.json", {
-                method: 'PUT',
+                method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ teams, teamPlayers, teamRatings, games: cleanGames, timeCurrent })
             }, true);
@@ -1277,7 +1296,7 @@
         refreshLiveStateFromInputs();
     }
 
-    // ================= СОХРАНЕНИЕ МАТЧА (сценарий 4) =================
+    // ================= СОХРАНЕНИЕ МАТЧА =================
     async function saveMatchData() {
         var teamA = document.getElementById('t1').value; 
         var teamB = document.getElementById('t2').value;
@@ -1310,8 +1329,9 @@
         renderLiveCard();
 
         try {
+            // Используем PATCH, чтобы не стереть votingOpen и votingDay
             const r = await authFetch(FIREBASE_URL + "/tournament.json", {
-                method: 'PUT',
+                method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     teams: teams,
@@ -1487,9 +1507,6 @@
         var matchesSeries = {};
         var matchCounts = {};
 
-        // Для bump-графика: для каждой команды массив позиций после каждого её матча.
-        // positionsSeries[team] = [posAfterMatch1, posAfterMatch2, ...]
-        // matchesSeries[team] = [1, 2, 3, ...]
         var positionsSeries = {};
         var matchesForPositions = {};
         var matchCounterForPositions = {};
@@ -1522,8 +1539,6 @@
                 matchesSeries[g.t1][matchCounts[g.t1]] = matchCounts[g.t1];
                 matchesSeries[g.t2][matchCounts[g.t2]] = matchCounts[g.t2];
 
-                // --- Позиции после текущего матча ---
-                // Считаем промежуточную таблицу по накопленным значениям.
                 var interim = teams.map(function(t) {
                     return {
                         name: t,
@@ -1542,7 +1557,6 @@
                 var posMap = {};
                 interim.forEach(function(row, idx) { posMap[row.name] = idx + 1; });
 
-                // Обновляем позицию и номер матча для команд, участвовавших в этом матче
                 matchCounterForPositions[g.t1] = (matchCounterForPositions[g.t1] || 0) + 1;
                 matchCounterForPositions[g.t2] = (matchCounterForPositions[g.t2] || 0) + 1;
                 positionsSeries[g.t1].push(posMap[g.t1]);
@@ -1809,8 +1823,6 @@
     }
 
     // ---------------- BUMP-ГРАФИК (позиции в турнирной таблице) ----------------
-    // X — номер матча (1..N), Y — место (1 — сверху, 3 — снизу).
-    // Ось Y инвертирована: 1-е место рисуется вверху, 3-е — внизу.
     function drawBumpChart(positionsSeries, matchesForPositions, data) {
         var canvas = document.getElementById('bump-canvas');
         var legend = document.getElementById('bump-legend');
@@ -1850,7 +1862,6 @@
         var plotW = cssWidth - padL - padR;
         var plotH = cssHeight - padT - padB;
 
-        // Определяем максимум матчей по любой команде
         var maxMatches = 1;
         teams.forEach(function(t) {
             var ms = matchesForPositions[t] || [];
@@ -1860,12 +1871,10 @@
         var xTop = Math.ceil(maxMatches / xStep) * xStep;
         if (xTop === 0) xTop = 1;
 
-        // Y — три позиции: 1, 2, 3. Рисуем 1-е сверху, 3-е снизу.
         var maxPlaces = 3;
 
         function xOf(m) { return padL + (m / xTop) * plotW; }
         function yOf(place) {
-            // place 1 — сверху, place 3 — снизу
             var step = plotH / (maxPlaces - 1 || 1);
             return padT + (place - 1) * step;
         }
@@ -1873,7 +1882,6 @@
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(padL, padT, plotW, plotH);
 
-        // Горизонтальные линии для позиций 1, 2, 3
         ctx.strokeStyle = '#e9ecef';
         ctx.lineWidth = 1;
         ctx.font = '11px -apple-system, sans-serif';
@@ -1889,7 +1897,6 @@
             ctx.fillText(place + '-е', padL - 6, py);
         }
 
-        // Вертикальные линии по матчам
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         for (var x = 0; x <= xTop; x += xStep) {
@@ -1901,7 +1908,6 @@
             ctx.fillText(String(x), px, padT + plotH + 6);
         }
 
-        // Подписи осей
         ctx.fillStyle = '#555';
         ctx.font = 'bold 11px -apple-system, sans-serif';
         ctx.textAlign = 'center';
@@ -1912,7 +1918,6 @@
         ctx.fillText('Место', 0, 0);
         ctx.restore();
 
-        // Итоговые места (для легенды)
         var sortedByPts = [...teams].sort(function(a, b) {
             if (data[b].pts !== data[a].pts) return data[b].pts - data[a].pts;
             if (data[b].diff !== data[a].diff) return data[b].diff - data[a].diff;
@@ -1922,7 +1927,6 @@
         var placeByTeam = {};
         sortedByPts.forEach(function(t, idx) { placeByTeam[t] = idx + 1; });
 
-        // Линии команд
         teams.forEach(function(t, teamIdx) {
             var color = getTeamColor(t, teamIdx);
             var xs = matchesForPositions[t] || [];
@@ -1942,7 +1946,6 @@
             }
             ctx.stroke();
 
-            // Точки
             for (var k2 = 0; k2 < xs.length; k2++) {
                 var px2 = xOf(xs[k2]);
                 var py2 = yOf(ys[k2]);
@@ -1954,7 +1957,6 @@
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
 
-                // Подпись места рядом с точкой
                 ctx.fillStyle = '#fff';
                 ctx.font = 'bold 10px -apple-system, sans-serif';
                 ctx.textAlign = 'center';
@@ -1963,7 +1965,6 @@
             }
         });
 
-        // Легенда
         if (legend) {
             var legendHtml = teams.map(function(t, i) {
                 var color = getTeamColor(t, i);
@@ -2040,6 +2041,81 @@
         }
     }
 
+    // ================= ГОЛОСОВАНИЕ =================
+    async function updateVotingUI() {
+        try {
+            const res = await authFetch(FIREBASE_URL + "/tournament.json");
+            if (!res.ok) return;
+            const data = await res.json();
+            const isOpen = !!data.votingOpen;
+            
+            const voteBtn = document.getElementById('vote-btn-container');
+            if (voteBtn) voteBtn.style.display = isOpen ? 'block' : 'none';
+
+            const statusEl = document.getElementById('voting-status');
+            const btnOpen = document.getElementById('btn-open-voting');
+            const btnClose = document.getElementById('btn-close-voting');
+            
+            if (statusEl) {
+                if (isOpen) {
+                    statusEl.innerHTML = '<span style="color:var(--suc); font-weight:bold;">Голосование ОТКРЫТО</span> (день: ' + data.votingDay + ')';
+                    if (btnOpen) btnOpen.style.display = 'none';
+                    if (btnClose) btnClose.style.display = 'block';
+                } else {
+                    statusEl.innerHTML = '<span style="color:var(--dng); font-weight:bold;">Голосование ЗАКРЫТО</span>';
+                    if (btnOpen) btnOpen.style.display = 'block';
+                    if (btnClose) btnClose.style.display = 'none';
+                }
+            }
+        } catch (e) { console.warn(e); }
+    }
+
+    async function openVoting() {
+        if (!confirm('Начать голосование? Игроки смогут зайти на vote.html и поставить оценки.')) return;
+        
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        const votingDay = 'day_' + y + '-' + m + '-' + day;
+
+        try {
+            const res = await authFetch(FIREBASE_URL + "/tournament.json", {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ votingOpen: true, votingDay: votingDay })
+            });
+            if (res.ok) {
+                alert('Голосование открыто! Игроки могут голосовать.');
+                updateVotingUI();
+            } else {
+                alert('Ошибка сервера при открытии голосования.');
+            }
+        } catch (e) {
+            alert('Ошибка: ' + e.message);
+        }
+    }
+
+    async function closeVoting() {
+        if (!confirm('Завершить голосование? Игроки больше не смогут изменить оценки.')) return;
+
+        try {
+            const res = await authFetch(FIREBASE_URL + "/tournament.json", {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ votingOpen: false })
+            });
+            if (res.ok) {
+                alert('Голосование завершено. Теперь нажмите "Занести результаты" в рейтинге сезона.');
+                updateVotingUI();
+            } else {
+                alert('Ошибка сервера при закрытии голосования.');
+            }
+        } catch (e) {
+            alert('Ошибка: ' + e.message);
+        }
+    }
+
     window.onload = async function() {
         if (window.authReady) {
             try { await window.authReady; } catch (e) {}
@@ -2051,6 +2127,8 @@
         startLiveListener();
         loadGlobalPlayersData();
         refreshLiveStateFromInputs();
+        updateVotingUI(); // Проверяем статус голосования при загрузке
+        setInterval(updateVotingUI, 5000); // И периодически обновляем
         
         var mainBody = document.body;
         if (mainBody) {
