@@ -24,12 +24,6 @@
       const auth = getAuth(app);
       window.firebaseAuth = auth;
 
-      window.authReady = new Promise((resolve) => {
-        onAuthStateChanged(auth, (user) => {
-          if (user) resolve(user);
-        });
-      });
-
       window.doLogin = function(email, password) {
         return signInWithEmailAndPassword(auth, email, password);
       };
@@ -90,7 +84,7 @@
         <button class="btn-secondary" id="logout-btn" onclick="logout()" style="display:none;">Выйти</button>
     </div>
 
-    <!-- ===== Экран входа ===== -->
+    <!-- ===== Экран входа (скрыт по умолчанию, показывается через JS) ===== -->
     <div class="card hidden" id="login-card">
         <h2>Вход для игрока</h2>
         <div style="background: #fff3cd; color: #8a5a00; padding: 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
@@ -134,9 +128,6 @@
     // ================= AUTH FETCH =================
     async function authFetch(url, options = {}) {
         const auth = window.firebaseAuth;
-        if (!auth.currentUser && window.authReady) {
-            try { await window.authReady; } catch (e) {}
-        }
         if (!auth.currentUser) throw new Error('Нет активного пользователя');
         const token = await auth.currentUser.getIdToken();
         const sep = url.includes('?') ? '&' : '?';
@@ -145,27 +136,33 @@
 
     function showCard(id) {
         ['login-card', 'msg-card', 'vote-card'].forEach(function(c) {
-            document.getElementById(c).classList.add('hidden');
+            const el = document.getElementById(c);
+            if (el) el.classList.add('hidden');
         });
-        document.getElementById(id).classList.remove('hidden');
+        const target = document.getElementById(id);
+        if (target) target.classList.remove('hidden');
     }
 
     function showMsg(icon, text) {
-        document.getElementById('msg-content').innerHTML =
-            '<span class="icon">' + icon + '</span>' + text;
+        const mc = document.getElementById('msg-content');
+        if (mc) mc.innerHTML = '<span class="icon">' + icon + '</span>' + text;
         showCard('msg-card');
     }
 
     function setLoginStatus(text, isErr) {
         const el = document.getElementById('login-status');
-        el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
-        el.innerText = text;
+        if (el) {
+            el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
+            el.innerText = text;
+        }
     }
 
     function setVoteStatus(text, isErr) {
         const el = document.getElementById('vote-status');
-        el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
-        el.innerText = text;
+        if (el) {
+            el.className = 'sync-info' + (isErr ? ' status-err' : ' status-ok');
+            el.innerText = text;
+        }
     }
 
     // ================= LOGIN =================
@@ -355,7 +352,7 @@
                 return;
             }
 
-            // Возвращаемся под игрока
+            // Возвращаемся под игрока (чтобы если он захочет изменить, не пришлось вводить пароль)
             const pass = document.getElementById('login-password').value;
             if (pass) {
                 await window.doLogin(playerEmail, pass);
@@ -384,31 +381,29 @@
     function escapeAttr(s) { return escapeHtml(s); }
     function escapeJs(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
 
-    // ================= START =================
-    // НАДЕЖНЫЙ СТАРТ
-    async function initPage() {
-        if (window.authReady) {
-            try { await window.authReady; } catch (e) {}
-        }
-        const auth = window.firebaseAuth;
-        
-        // Если зашли под общим аккаунтом - принудительно выходим
-        if (auth.currentUser && auth.currentUser.email === 'player@football.local') {
-            await window.doLogout();
-        }
-
-        // Ждем долю секунды, чтобы Firebase обновил статус после выхода
-        setTimeout(() => {
-            if (auth.currentUser && auth.currentUser.email !== 'player@football.local') {
-                startVotingFlow(auth.currentUser.email);
-            } else {
-                showCard('login-card');
+    // ================= START (ГАРАНТИРОВАННЫЙ) =================
+    // Ждём полной загрузки страницы, чтобы все элементы точно были на месте
+    window.addEventListener('load', function() {
+        setTimeout(async function() {
+            const auth = window.firebaseAuth;
+            
+            // Если зашли под общим аккаунтом - выходим
+            if (auth && auth.currentUser && auth.currentUser.email === 'player@football.local') {
+                await window.doLogout();
             }
-        }, 100);
-    }
 
-    // Вызываем инициализацию как только загрузился DOM
-    document.addEventListener('DOMContentLoaded', initPage);
+            // Ждем завершения выхода и показываем форму
+            setTimeout(function() {
+                if (auth && auth.currentUser && auth.currentUser.email !== 'player@football.local') {
+                    startVotingFlow(auth.currentUser.email);
+                } else {
+                    // Всегда показываем форму, если не авторизованы
+                    showCard('login-card');
+                }
+            }, 500); // Даем Firebase 0.5 сек, чтобы обновить статус
+
+        }, 100);
+    });
 </script>
 </body>
 </html>
