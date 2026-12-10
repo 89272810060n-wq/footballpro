@@ -91,10 +91,10 @@
     </div>
 
     <!-- ===== Экран входа ===== -->
-    <div class="card" id="login-card" style="display:none;">
+    <div class="card hidden" id="login-card">
         <h2>Вход для игрока</h2>
         <div style="background: #fff3cd; color: #8a5a00; padding: 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
-            ⚠ <b>Внимание:</b> Введите свой личный email (например, <b>1@f.ru</b>) и пароль, который выдал админ.
+            ⚠ <b>Внимание:</b> Введите свой личный email (например, <b>1@f.ru</b>) и пароль.
         </div>
         <label>Ваш Email</label>
         <input type="email" id="login-email" placeholder="1@f.ru" autocomplete="username">
@@ -195,21 +195,20 @@
     // ================= FLOW =================
     async function startVotingFlow(email) {
         try {
-            currentEmail = email; // Запоминаем, кто зашел
+            currentEmail = email;
             
             // 1) Маппинг email -> player
             const safeEmail = email.replace(/\./g, '_');
             let mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(safeEmail) + ".json");
             let playerName = mapRes.ok ? await mapRes.json() : null;
             
-            // Если не нашли с подчеркиванием, пробуем с точкой
             if (!playerName) {
                 mapRes = await authFetch(FIREBASE_URL + "/players_map/" + encodeURIComponent(email) + ".json");
                 playerName = mapRes.ok ? await mapRes.json() : null;
             }
 
             if (!playerName) {
-                showMsg('❌', 'Ваш email не привязан к игроку в <b>players_map</b>.<br><br>Обратитесь к админу, чтобы он добавил ваш email.');
+                showMsg('❌', 'Ваш email не привязан к игроку.<br><br>Обратитесь к админу, чтобы он добавил ваш email.');
                 return;
             }
             currentPlayer = playerName;
@@ -229,7 +228,7 @@
                 return;
             }
             if (!votingDay) {
-                showMsg('❌', 'Не указан день голосования. Обратитесь к судье.');
+                showMsg('❌', 'Не указан день голосования.');
                 return;
             }
 
@@ -256,7 +255,7 @@
             // 4) Список для оценки = все участники, кроме себя
             participants = allParticipants.filter(function(n) { return n !== currentPlayer; }).sort();
 
-            // 5) Загрузить мои голоса (читаем под игроком - это разрешено правилами)
+            // 5) Загрузить мои голоса
             myVotes = {};
             try {
                 const vRes = await authFetch(FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(currentEmail) + ".json");
@@ -326,7 +325,7 @@
         setVoteStatus('Оценки изменены. Нажмите «Сохранить».', false);
     }
 
-    // ================= SAVE (Подмена аккаунта) =================
+    // ================= SAVE =================
     async function saveAllVotes() {
         if (!votingOpen) { setVoteStatus('Голосование закрыто.', true); return; }
         
@@ -336,13 +335,11 @@
         setVoteStatus('');
 
         try {
-            // 1. Запоминаем текущего игрока и его email
             const playerEmail = currentEmail;
             
-            // 2. Входим под судьей, чтобы получить права на запись
+            // Входим под судьей, чтобы получить права на запись
             await window.doLoginJudge();
 
-            // 3. Сохраняем данные от имени игрока
             const url = FIREBASE_URL + "/season_history/" + votingDay + "/byVoter/" + encodeURIComponent(playerEmail) + ".json";
             const res = await authFetch(url, {
                 method: 'PUT',
@@ -358,7 +355,7 @@
                 return;
             }
 
-            // 4. Успех! Возвращаемся обратно под игрока (чтобы он мог изменить голос)
+            // Возвращаемся под игрока
             const pass = document.getElementById('login-password').value;
             if (pass) {
                 await window.doLogin(playerEmail, pass);
@@ -388,23 +385,30 @@
     function escapeJs(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
 
     // ================= START =================
-    window.onload = async function() {
+    // НАДЕЖНЫЙ СТАРТ
+    async function initPage() {
         if (window.authReady) {
             try { await window.authReady; } catch (e) {}
         }
         const auth = window.firebaseAuth;
         
-        // Выкидываем общий аккаунт
+        // Если зашли под общим аккаунтом - принудительно выходим
         if (auth.currentUser && auth.currentUser.email === 'player@football.local') {
             await window.doLogout();
         }
 
-        if (auth.currentUser) {
-            await startVotingFlow(auth.currentUser.email);
-        } else {
-            showCard('login-card');
-        }
-    };
+        // Ждем долю секунды, чтобы Firebase обновил статус после выхода
+        setTimeout(() => {
+            if (auth.currentUser && auth.currentUser.email !== 'player@football.local') {
+                startVotingFlow(auth.currentUser.email);
+            } else {
+                showCard('login-card');
+            }
+        }, 100);
+    }
+
+    // Вызываем инициализацию как только загрузился DOM
+    document.addEventListener('DOMContentLoaded', initPage);
 </script>
 </body>
 </html>
